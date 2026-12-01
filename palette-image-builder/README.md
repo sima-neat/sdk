@@ -27,8 +27,9 @@ manual builds without build metadata report `unknown-nogit`.
 - `sbp/`: the image's files for `pib package`, the opt-in kernel build (see below):
   its run-time set-up, the `sbp` wrapper, apt/reprepro/nginx templates and the
   default sources (the kernel's repository and branch, the lttng-modules pin).
-- `ci/`: the GHCR tag scheme (`image-config.py`) and CI's `pib package` start check
-  (`check-sbp-start.py`).
+- `ci/`: the GHCR tag scheme (`image-config.py`) and CI's `pib package` checks: the
+  start check (`check-sbp-start.py`), and the build check (`check-sbp-build.py`), which
+  builds the stand-ins in `sbp-fixture/` with the image's sbp.
 - `tests/`: port regressions and full custom-SWU qualification.
 
 The source was imported from
@@ -85,8 +86,12 @@ and `pib build` then make an image with that kernel. In palette workspaces it
 also rebuilds, whenever the kernel changes, the out-of-tree kernel-module
 packages palette images carry (`smifb`, `lttng-modules`); with `--no-modules` it
 builds the kernel alone and removes module packages it built for an older kernel
-from `custom-debs/`, so the image falls back to SiMa.ai's. A kernel or module is
-rebuilt from scratch whenever its source, its sbp recipe (its directory under
+from `custom-debs/`, so the image falls back to SiMa.ai's. Asked for alone,
+`-p smifb` or `-p lttng` builds that module against the kernel in the
+workspace's `custom-debs/`; it stops when the pib-package volume, which every
+workspace shares, holds another build of the kernel (run `pib package -p linux`
+first, from the kernel source you built it from). A kernel or module is rebuilt
+from scratch whenever its source, its sbp recipe (its directory under
 `configs/packages/`) or, for the kernel, the FIT key changes. A different sbp
 alone (a newer image, or `PIB_PKGBUILD_SRC`) rebuilds nothing: `-t clean+`
 rebuilds the kernel with it, and the module packages follow the new kernel.
@@ -186,11 +191,14 @@ PIB_KERNEL_SRC=~/simaai-linux pib package -p linux    # its checked-out branch
 ```
 
 The kernel package is `linux-image-6.18.3-modalix` with the version
-`6.18.3-<n>`, `n` counting the kernel builds in this volume; PIB's image pins
-make it win over SiMa.ai's 6.18.3-2796. A kernel build takes about half an hour
+`6.18.3-<n>`: on one volume `n` is never given out twice (a failed build uses its
+number up), and a new volume counts on from the kernel `pib package` put in the
+workspace's `custom-debs/`. PIB's image pins make it win over SiMa.ai's
+6.18.3-2796. A kernel build takes about half an hour
 on 3-4 jobs and 6-8 GB on the volume (`PIB_PACKAGE_JOBS` sets the jobs; by default
 fewer when memory is short; `PIB_CCACHE_SIZE`, default 5G, bounds ccache). CI
-starts `pib package` and lists the image's sbp packages, but builds no kernel.
+starts `pib package` and lists the image's sbp packages, then builds stand-ins for
+the kernel and smifb with that sbp, but no real kernel.
 
 ## CI and GHCR naming
 
@@ -201,7 +209,12 @@ architecture must pass the regression
 suite and full custom minimal-SWU smoke test before its image is pushed. Its build
 must also start `pib package --list` through the launcher; that runs the container
 set-up (`sbp/setup.sh`) and must list the packages with the image's own sbp, from
-the pinned commit, but builds no kernel (`ci/check-sbp-start.py`). Pull
+the pinned commit (`ci/check-sbp-start.py`). With that sbp, `pib package` then builds
+stand-ins for the kernel and smifb, recipes shaped like the real ones and sources that
+build in seconds (`ci/check-sbp-build.py`, `ci/sbp-fixture/`), and the check reads what
+reaches `custom-debs/`: the kernel packages' numbering, a module built against the
+stand-in kernel's headers from sbp's repo, a rebuild skipped when nothing changed,
+and a failed build. No real kernel is built. Pull
 requests from forks run the same qualification without logging in or publishing;
 same-repository PRs use their push-run results and skip duplicate builds. A merge job
 combines the tested immutable digests and promotes them only after both jobs pass.

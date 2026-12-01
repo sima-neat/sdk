@@ -93,6 +93,21 @@ jobs:
           # sbp's packages, which must come from the image's own sbp at the pinned commit.
           python3 "$GITHUB_WORKSPACE/palette-image-builder/ci/check-sbp-start.py" \
             python3 "$GITHUB_WORKSPACE/palette-image-builder/host/pib"
+      - name: Build stand-in packages through pib package
+        timeout-minutes: 30  # a few minutes normally; each pib call is stopped after 15
+        env:
+          PIB_IMAGE: palette-image-builder:ci
+          PIB_PACKAGE_CHECK_VOLUME: pib-package-ci-check-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          # the container is named after the volume (host/pib): stop it first, or the volume stays
+          trap 'docker rm -f "$PIB_PACKAGE_CHECK_VOLUME" > /dev/null 2>&1 || true
+                docker volume rm -f "$PIB_PACKAGE_CHECK_VOLUME" > /dev/null 2>&1 || true' EXIT
+          # pib package, through the launcher, builds stand-ins for the kernel and smifb
+          # (ci/sbp-fixture: recipes shaped like the real ones, sources that build in seconds)
+          # with the image's own sbp, and the check reads what reaches custom-debs/.
+          python3 "$GITHUB_WORKSPACE/palette-image-builder/ci/check-sbp-build.py" \
+            python3 "$GITHUB_WORKSPACE/palette-image-builder/host/pib"
       # Missing-handler registration is covered by test_emulation.py above.
       # Never unregister the shared host's handler: other jobs may be using it.
       - name: Restore verified Debian downloads

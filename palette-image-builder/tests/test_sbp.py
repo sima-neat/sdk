@@ -3,6 +3,7 @@
 No network, no SiMa.ai sources: a stand-in sbp publishes small .debs into the layout reprepro
 gives sbp's local repo, keeping a kernel build counter the way the real kernel build does.
 """
+import errno
 import hashlib
 import io
 import json
@@ -119,7 +120,7 @@ if index.is_file():
         if f: entries[f["Package"]] = f
 def vkey(v):
     return [int(x) if x.isdigit() else x for x in v.replace("~", ".~.").replace("-", ".").split(".")]
-def publish(pkg, ver, files):
+def publish(pkg, ver, files, maint="t <t@t>"):
     old = entries.get(pkg)
     if old and old["Version"] != ver and subprocess.run(
             ["dpkg", "--compare-versions", ver, "lt", old["Version"]]).returncode == 0:
@@ -128,7 +129,7 @@ def publish(pkg, ver, files):
     with tempfile.TemporaryDirectory() as t:
         t = Path(t); (t / "DEBIAN").mkdir()
         (t / "DEBIAN/control").write_text(f"Package: {pkg}\nVersion: {ver}\nArchitecture: arm64\n"
-                                          "Maintainer: t <t@t>\nDescription: t\n")
+                                          f"Maintainer: {maint}\nDescription: t\n")
         for name, text in files.items():
             (t / name).parent.mkdir(parents=True, exist_ok=True); (t / name).write_text(text)
         out = repo / "pool/non-free" / pkg[0] / f"{pkg}_{ver}_arm64.deb"
@@ -156,9 +157,11 @@ if "linux-modalix" in pick:
         ver = f"{kv}-{rev}"
         uapi = os.environ.get("FAKE_UAPI", "#define MODALIX_ISP_CALIB_TOTAL_SIZE 137\n")
         boot = {f"boot/vmlinuz-{kv}-modalix": "k"} if os.environ.get("FAKE_NO_FIT") else {"boot/fitImage": "fit"}
-        publish(f"linux-image-{kv}-modalix", ver, boot)
-        publish(f"linux-headers-{kv}-modalix", ver, {"usr/src/x": "h"})
-        publish("linux-libc-dev", ver, {"usr/include/linux/media/simaai/modalix_isp_calib.h": uapi})
+        # the kernel's packaging names its maintainer from DEBFULLNAME and DEBEMAIL (sbp/setup.sh)
+        maint = f'{os.environ.get("DEBFULLNAME", "t")} <{os.environ.get("DEBEMAIL", "t@t")}>'
+        publish(f"linux-image-{kv}-modalix", ver, boot, maint)
+        publish(f"linux-headers-{kv}-modalix", ver, {"usr/src/x": "h"}, maint)
+        publish("linux-libc-dev", ver, {"usr/include/linux/media/simaai/modalix_isp_calib.h": uapi}, maint)
 for name, deb, ver in (("smifb-modalix", "smifb-modalix", "4.6.0~git{n}-0"),
                        ("lttng-modules-modalix", "lttng-modules-modalix", "2.14-1~git{n}-0")):
     if name in pick:
@@ -236,8 +239,8 @@ def fake_tree(base):
     return src
 
 
-def workspace(base, flavor='palette'):
-    ws = base / 'ws'
+def workspace(base, flavor='palette', name='ws'):
+    ws = base / name
     (ws / 'configs/images').mkdir(parents=True)
     (ws / 'configs/images/image-params.yaml').write_text(PARAMS)
     (ws / 'custom-debs').mkdir()
@@ -523,6 +526,23 @@ class Layout(unittest.TestCase):
         self.assertEqual(pins['release'], (ROOT / 'RELEASE').read_text().strip(), 'update with RELEASE')
         self.assertIn('sbp/sources.json', (ROOT / 'README.md').read_text())
 
+    def test_the_build_checks_stand_ins_fit_pib_package(self):
+        """ci/check-sbp-build.py's stand-in recipes (ci/sbp-fixture) take the pins pib package writes
+        into every config sbp/sources.json names, as prepare_tree does, and name the packages pib
+        package builds: a change there that would break CI's real-sbp build shows here, offline."""
+        fixture = ROOT / 'ci/sbp-fixture/configs/packages'
+        pins = json.loads((ROOT / 'sbp/sources.json').read_text())
+        with tempfile.TemporaryDirectory() as t:
+            for name, pin in pins['packages'].items():
+                config = Path(t) / pin['config']
+                config.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(fixture / pin['config'], config)
+                sbp.set_source(config, name, 'modalix', pin['branch'], pin.get('commit-id'), pin.get('url'))
+        for component, config in sbp.CONFIGS.items():
+            name = cli.read_yaml(fixture / config)['options']['name'].replace('${platform}', 'modalix')
+            self.assertEqual(name, sbp.config_names('modalix')[component])
+        self.assertTrue(os.access(fixture / 'smifb/debian/rules', os.X_OK), 'dpkg-buildpackage runs it')
+
 
 class GitMirrors(unittest.TestCase):
     """setup.sh's git block: Bitbucket URLs reach the mirrors, and the kernel's placeholder URL the
@@ -675,6 +695,23 @@ class Pieces(unittest.TestCase):
                {'Package': 'linux-image-6.18.3-other', 'Version': '6.18.3-99'}]
         self.assertEqual(sbp.next_kernel_build(idx, 'modalix'), 8)
         self.assertEqual(sbp.next_kernel_build([], 'modalix'), 1)
+        # and above what the repo may no longer show (kernel_floor: the volume's mark, custom-debs/)
+        self.assertEqual(sbp.next_kernel_build(idx, 'modalix', 12), 13)
+        self.assertEqual(sbp.next_kernel_build(idx, 'modalix', 3), 8)
+        self.assertEqual(sbp.next_kernel_build([], 'modalix', 5), 6)
+
+    def test_the_kernel_mark_only_goes_up(self):
+        names = sbp.config_names('modalix')
+        with patch.dict(os.environ, {'SBP_WORKSPACE': str(self.root / 'vol')}):
+            self.assertEqual(sbp.read_mark(names), 0, 'no mark yet')
+            sbp.raise_mark(names, 3)
+            sbp.raise_mark(names, 2)
+            self.assertEqual(sbp.read_mark(names), 3)
+            self.assertEqual(sbp.kernel_mark(names), self.root / 'vol/stamps/linux-modalix.revision')
+            self.assertEqual([p.name for p in (self.root / 'vol/stamps').iterdir()], ['linux-modalix.revision'],
+                             'no temporary file left')
+            sbp.kernel_mark(names).write_text('garbage')
+            self.assertEqual(sbp.read_mark(names), 0)
 
     def test_kernel_glob_and_selection(self):
         ws = workspace(self.root)
@@ -875,7 +912,8 @@ class Orchestration(unittest.TestCase):
                     'SBP_WORKSPACE': str(base / 'vol'), 'REPO_ROOT': str(base / 'vol/repo') + '/',
                     'BUILD_TYPE': 'custom', 'PIB_PACKAGE_JOBS': '2', 'FAKE_SBP_LOG': str(self.log),
                     'GIT_CONFIG_SYSTEM': str(self.gitconfig), 'GIT_CONFIG_GLOBAL': '/dev/null',
-                    'PIB_KERNEL_SRC_URL': LOCAL_URL, 'PIB_PACKAGE_SETUP': '1'}
+                    'PIB_KERNEL_SRC_URL': LOCAL_URL, 'PIB_PACKAGE_SETUP': '1',
+                    'DEBFULLNAME': 'PIB local build', 'DEBEMAIL': 'pib-package@localhost'}  # sbp/setup.sh's
         self.patches = [patch.dict(os.environ, self.env),
                         patch.object(sbp, 'SOURCES', base / 'sources.json'),
                         patch.object(sbp, 'BAKED_SRC', base / 'baked'),  # the image's own: none
@@ -946,7 +984,7 @@ class Orchestration(unittest.TestCase):
         self.assertEqual([c['args'] for c in calls], [
             ['package', '-p', 'linux-modalix', '-g', 'all'],
             ['package', '-p', 'smifb-modalix,lttng-modules-modalix', '-t', 'clean+', '-g', 'all']])
-        self.assertEqual(calls[0]['BUILD'], '1')
+        self.assertEqual(calls[0]['BUILD'], '1', 'the kernel already in custom-debs/ was not built here')
         self.assertEqual([c['REPO'] for c in calls], [None, 'http://localhost'], 'modules never pull a kernel in')
         self.assertEqual(calls[0]['jobs'], '2')
         self.assertEqual(calls[0]['keyname'], 'pib')
@@ -1224,6 +1262,74 @@ class Orchestration(unittest.TestCase):
         calls = self.pib_package(ws, '-p', 'linux', '--kernel-ref', 'develop', '--no-modules')
         self.assertNotIn('-t', calls[0]['args'], 'built: develop is stamped now')
 
+    def test_a_failed_build_never_reuses_a_revision(self):
+        """A build from scratch takes every kernel out of sbp's repo before sbp runs: after one that
+        failed, the next still counts above every revision given out, by the volume's mark."""
+        ws = workspace(self.base, 'minimal')
+        self.pib_package(ws, '-p', 'linux')                                          # 6.18.3-1
+        calls = self.pib_package(ws, '-p', 'linux', '--kernel-ref', 'develop')       # 6.18.3-2
+        self.assertEqual(calls[0]['BUILD'], '2')
+        with patch.dict(os.environ, {'FAKE_SBP_FAIL': '1'}):                         # 3: dropped, then failed
+            self.assertIn('sbp failed', dies(self.pib_package, ws, '-p', 'linux'))
+        self.assertFalse([f for f in sbp.packages_index() if sbp.is_kernel(f['Package'], 'modalix')],
+                         "the failed build left no kernel in sbp's repo")
+        for d in (ws / 'custom-debs').glob('linux-*'):
+            d.unlink()                                          # nor does this workspace show 2 any more
+        calls = self.pib_package(ws, '-p', 'linux')
+        self.assertEqual(calls[0]['BUILD'], '4', 'above 2, given out, and 3, used up by the failed build')
+        self.assertEqual([n for n in self.debs(ws) if n.startswith('linux-image-')],
+                         ['linux-image-6.18.3-modalix_6.18.3-4_arm64.deb'])
+
+    def test_a_new_volume_counts_on_from_custom_debs(self):
+        """custom-debs/ outlives the volume (docker volume rm, a new PIB_PACKAGE_VOLUME): a kernel
+        built on a new volume still counts above the one this workspace holds."""
+        ws = workspace(self.base, 'minimal')
+        self.pib_package(ws, '-p', 'linux')
+        self.pib_package(ws, '-p', 'linux', '--kernel-ref', 'develop')               # 6.18.3-2
+        shutil.rmtree(self.base / 'vol')
+        calls = self.pib_package(ws, '-p', 'linux')
+        self.assertEqual(calls[0]['BUILD'], '3')
+        self.assertEqual([n for n in self.debs(ws) if n.startswith('linux-image-')],
+                         ['linux-image-6.18.3-modalix_6.18.3-3_arm64.deb'])
+
+    def test_a_kernel_not_built_here_never_moves_the_count(self):
+        """custom-debs/ may hold a kernel pib package did not build, SiMa.ai's 6.18.3-2796 say: its
+        numbers are not pib package's, so it does not raise the count (BUILT_HERE)."""
+        ws = workspace(self.base, 'minimal')
+        deb(ws / 'custom-debs/linux-image-6.18.3-modalix_6.18.3-2796_arm64.deb', 'linux-image-6.18.3-modalix',
+            '6.18.3-2796')
+        calls = self.pib_package(ws, '-p', 'linux')
+        self.assertEqual(calls[0]['BUILD'], '1')
+        self.assertEqual([n for n in self.debs(ws) if n.startswith('linux-image-')],
+                         ['linux-image-6.18.3-modalix_6.18.3-1_arm64.deb'], 'and it replaced that kernel')
+        self.assertIn(f'export DEBFULLNAME="{sbp.BUILT_HERE}"', (ROOT / 'sbp/setup.sh').read_text(),
+                      "the maintainer the kernel's packaging takes")
+
+    def test_a_stopped_clean_build_is_built_again_from_scratch(self):
+        """-t clean+ takes the kernels out of sbp's repo before sbp runs. Stopped before sbp's own clean
+        (Ctrl-C, a failed start), it leaves the work tree whole: a plain retry must still build from
+        scratch, not publish nothing."""
+        ws = workspace(self.base, 'minimal')
+        self.pib_package(ws, '-p', 'linux')                                              # 6.18.3-1
+        with patch.dict(os.environ, {'FAKE_SBP_FAIL': '1'}):                             # 2: dropped, stopped
+            self.assertIn('sbp failed', dies(self.pib_package, ws, '-p', 'linux', '-t', 'clean+'))
+        out, calls = self.printed(ws, '-p', 'linux')
+        self.assertEqual((calls[0]['args'][3:5], calls[0]['BUILD']), (['-t', 'clean+'], '3'))
+        self.assertTrue(any('last build from scratch did not finish' in o for o in out), out)
+        self.assertIn('linux-image-6.18.3-modalix_6.18.3-3_arm64.deb', self.debs(ws))
+
+    def test_the_mark_follows_a_rebuild_in_place(self):
+        """A rebuild in the same work tree (-t build+) counts on with the kernel's own counter, past
+        BUILD. The volume's mark follows it: the revision stays given out even when its kernel leaves
+        sbp's repo some other way than a build from scratch (a reprepro remove by hand)."""
+        self.pib_package(workspace(self.base, 'minimal'), '-p', 'linux')                 # 6.18.3-1
+        calls = self.pib_package(self.base / 'ws', '-p', 'linux', '-t', 'build+')        # 6.18.3-2
+        self.assertIn('linux-image-6.18.3-modalix_6.18.3-2_arm64.deb', self.debs(self.base / 'ws'))
+        cli.run(['reprepro', '-b', sbp.repo_dir(), 'remove', 'agate', 'linux-image-6.18.3-modalix',
+                 'linux-headers-6.18.3-modalix', 'linux-libc-dev'])
+        calls = self.pib_package(workspace(self.base, 'minimal', 'ws-b'), '-p', 'linux', '--kernel-ref', 'develop')
+        self.assertEqual(calls[0]['BUILD'], '3')
+
     def test_a_new_fit_key_rebuilds_the_kernel(self):
         ws = workspace(self.base, 'minimal')
         self.pib_package(ws, '-p', 'linux')
@@ -1247,6 +1353,79 @@ class Orchestration(unittest.TestCase):
         self.assertEqual([c['args'][2] for c in calls], ['linux-modalix', 'lttng-modules-modalix'],
                          'smifb is current on K2, lttng still on K1')
         self.assertEqual(len([n for n in self.debs(ws) if n.startswith(('smifb-', 'lttng-'))]), 2)
+
+    def test_a_module_alone_goes_with_this_workspaces_kernel(self):
+        """Every workspace on the volume shares sbp's repo, and its one kernel: a module asked for
+        alone is built only when that kernel is the very build in this workspace's custom-debs/."""
+        a, b = workspace(self.base, 'minimal'), workspace(self.base, 'minimal', 'ws-b')
+        self.pib_package(a, '-p', 'linux')                                   # A's kernel, 6.18.3-1
+        self.pib_package(b, '-p', 'linux', '--kernel-ref', 'develop')        # B's, 6.18.3-2: the repo's now
+        before, log = self.debs(a), self.log.read_text()
+        for dry in ([], ['--dry-run']):                                      # a dry run says so too
+            msg = dies(self.pib_package, a, '-p', 'smifb', *dry)
+            self.assertIn('custom-debs/ holds linux-image-6.18.3-modalix 6.18.3-1', msg)
+            self.assertIn("volume's kernel is another build (linux-image-6.18.3-modalix 6.18.3-2)", msg)
+            self.assertIn('pib package -p linux, from the source it was built from', msg)
+        self.assertEqual(self.log.read_text(), log, 'sbp never ran')
+        self.assertEqual(self.debs(a), before, 'custom-debs/ unchanged')
+        # A's kernel again (from scratch: the repo held B's), then the module goes with it. A .sig
+        # (pib sign-debs) leaves the .deb as it was, and no image installs the headers: custom-debs/
+        # needs the very linux-image, sbp's repo the headers of its version
+        calls = self.pib_package(a, '-p', 'linux')
+        self.assertEqual(calls[0]['args'][3:5], ['-t', 'clean+'])
+        for d in (a / 'custom-debs').glob('*.deb'):
+            Path(f'{d}.sig').write_text('signed')
+        next((a / 'custom-debs').glob('linux-headers-*.deb')).unlink()
+        calls = self.pib_package(a, '-p', 'smifb')
+        self.assertEqual([c['args'][2] for c in calls], ['smifb-modalix'])
+        self.assertIn('another build', dies(self.pib_package, b, '-p', 'lttng'), "B's kernel left the repo")
+        # the same version is not enough: only the very build in the repo
+        image = next((a / 'custom-debs').glob('linux-image-*.deb'))
+        good = image.read_bytes()
+        deb(image, 'linux-image-6.18.3-modalix', '6.18.3-3')
+        self.assertIn('another build (linux-image-6.18.3-modalix 6.18.3-3)', dies(self.pib_package, a, '-p', 'smifb'))
+        image.write_bytes(good)
+        # the repo's kernel without its headers
+        cli.run(['reprepro', '-b', sbp.repo_dir(), 'remove', 'agate', 'linux-headers-6.18.3-modalix'])
+        self.assertIn('without its headers', dies(self.pib_package, a, '-p', 'smifb'))
+        # no kernel in custom-debs/: the image installs SiMa.ai's
+        c = workspace(self.base, 'minimal', 'ws-c')
+        self.assertIn('custom-debs/ holds no kernel', dies(self.pib_package, c, '-p', 'lttng'))
+        # another workspace's kernel that no image here would even install: the identity check speaks
+        # first, not built_kernel about that kernel as if it were A's
+        with patch.dict(os.environ, {'FAKE_KV': '6.19.0'}):
+            self.assertIn('left out of the image', dies(self.pib_package, b, '-p', 'linux', '--kernel-ref', 'develop'))
+        self.assertIn('another build (linux-image-6.19.0-modalix 6.19.0-4)', dies(self.pib_package, a, '-p', 'smifb'))
+
+    def test_a_module_in_custom_debs_stays_only_as_the_repos_very_build(self):
+        """The module stamps on the volume are every workspace's: a module in custom-debs/ that is not
+        the very build in sbp's repo was built for another kernel, whatever the stamp says, and goes
+        when -p linux leaves it out."""
+        a = workspace(self.base, 'minimal')
+        self.pib_package(a, '-p', 'linux')                                # K1 (master)
+        self.pib_package(a, '-p', 'smifb')                                # smifb on K1
+        b = self.base / 'ws-b'
+        shutil.copytree(a, b)                                             # a copy, with A's FIT key
+        self.pib_package(b, '-p', 'linux', '--kernel-ref', 'develop')     # K2
+        self.pib_package(b, '-p', 'smifb')                                # smifb on K2: the stamp says K2
+        calls = self.pib_package(a, '-p', 'linux', '--kernel-ref', 'develop')
+        self.assertNotIn('-t', calls[0]['args'], 'K2 as it is: the same source and FIT key')
+        self.assertFalse([n for n in self.debs(a) if n.startswith('smifb-')], "A's smifb was built on K1")
+        # the copy failed after the modules were rebuilt: --no-modules must not keep the old ones
+        p = workspace(self.base, 'palette', 'ws-p')
+        self.pib_package(p, '-p', 'linux')
+        real = shutil.copyfile
+
+        def full(src, dst, *a, **k):
+            if Path(src).name.startswith('linux-image-'):
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return real(src, dst, *a, **k)
+        with patch('shutil.copyfile', side_effect=full), self.assertRaises(OSError):
+            self.pib_package(p, '-p', 'linux', '--kernel-ref', 'develop')
+        self.assertEqual(len([n for n in self.debs(p) if n.startswith(('smifb-', 'lttng-'))]), 2, 'unchanged')
+        self.pib_package(p, '-p', 'linux', '--kernel-ref', 'develop', '--no-modules')
+        self.assertFalse([n for n in self.debs(p) if n.startswith(('smifb-', 'lttng-'))],
+                         'built for the old kernel, though their stamps name the new one')
 
     def test_a_changed_recipe_rebuilds(self):
         ws = workspace(self.base)
@@ -1310,9 +1489,36 @@ class Orchestration(unittest.TestCase):
         ws = workspace(self.base, 'minimal')
         self.pib_package(ws, '-p', 'linux')
         before = self.debs(ws)
-        (ws / 'custom-debs/zz-broken.deb').write_bytes(b'not a deb')
+        broken = ws / 'custom-debs/zz-broken.deb'
+        broken.write_bytes(b'not a deb')
+        log = self.log.read_text()
         self.assertIn('dpkg-deb failed', dies(self.pib_package, ws, '-p', 'linux', '-t', 'clean+'))
+        self.assertEqual(self.log.read_text(), log, 'custom-debs/ is read before sbp runs: nothing was built')
         self.assertEqual(self.debs(ws), sorted(before + ['zz-broken.deb']), 'the old kernel is still there')
+        # one that turns up while sbp runs: found before anything in custom-debs/ changes
+        broken.unlink()
+        real_sbp = sbp.run_sbp
+
+        def run_then_break(*a, **k):
+            real_sbp(*a, **k)
+            broken.write_bytes(b'not a deb')
+        with patch.object(sbp, 'run_sbp', side_effect=run_then_break):
+            self.assertIn('dpkg-deb failed', dies(self.pib_package, ws, '-p', 'linux', '-t', 'clean+'))
+        self.assertEqual(self.debs(ws), sorted(before + ['zz-broken.deb']), 'the old kernel is still there')
+        # a copy that fails half way: the old packages stay, and no temporary file
+        broken.unlink()
+        real_copy, copies = shutil.copyfile, []
+
+        def second_fails(src, dst, *a, **k):
+            if str(dst).endswith('.pib-package'):
+                copies.append(dst)
+                if len(copies) == 2:
+                    raise OSError(errno.ENOSPC, 'No space left on device')
+            return real_copy(src, dst, *a, **k)
+        with patch('shutil.copyfile', side_effect=second_fails), self.assertRaises(OSError):
+            self.pib_package(ws, '-p', 'linux', '-t', 'clean+')
+        self.assertEqual(len(copies), 2)
+        self.assertEqual(self.debs(ws), before, 'the old kernel is still there')
         self.assertFalse(list((ws / 'custom-debs').glob('.*.pib-package')), 'no temporary files left')
 
     def test_uapi_report(self):

@@ -1,0 +1,14 @@
+---
+# CI's real-sbp build of pib package (ci/check-sbp-build.py) never builds lttng-modules (its
+# workspace is minimal), but pib package pins this config on every run (sbp/sources.json) and
+# sbp loads every config packages-frequent.yaml lists.
+name: "lttng-modules stand-in for ${platform}, never built"
+module: simaai.makefile
+options:
+  name: lttng-modules-${platform}
+  codename: ${include:simaai-palette/codename}
+  url: https://git.lttng.org/lttng-modules.git
+  branch: stable-2.14
+  commit-id: 5f23d6ea07a1b965c9f805c1dd5aab0a213b455b
+  bdeps:
+  - linux-headers-6.18.3-${platform}:arm64

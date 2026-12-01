@@ -46,6 +46,9 @@ ALIASES = {"linux": "linux", "kernel": "linux", "smifb": "smifb", "lttng": "lttn
            "lttng-modules": "lttng"}
 MODULES = ("smifb", "lttng")  # out-of-tree kernel modules: built against the kernel's headers
 WITH_MODULES = ("palette",)   # flavors whose images carry them (simaai-palette-<target>)
+# The Maintainer of the kernel packages built here (sbp/setup.sh's DEBFULLNAME, which the kernel's
+# packaging takes): it tells pib package's kernels from SiMa.ai's in custom-debs/ (kernel_floor).
+BUILT_HERE = "PIB local build"
 USAGE = """\
 usage: pib package -p PACKAGES [-t TASKS] [--dry-run] [--debug] [--no-ccache]
                    [--kernel-url URL] [--kernel-ref REF] [--no-modules]
@@ -57,7 +60,8 @@ it once with pib keys fit.
 
 PACKAGES   comma-separated: linux (the kernel), smifb, lttng (kernel-module packages, built
            against that kernel; palette workspaces get them with linux, always rebuilt
-           when the kernel changes)
+           when the kernel changes; asked for alone, against the kernel pib package put
+           in this workspace's custom-debs/)
 --list     list the packages sbp's package configs define and their build state; builds nothing
 -t TASKS   sbp tasks for the kernel, e.g. clean+ (default: what has not run yet)
 --kernel-url URL
@@ -601,11 +605,50 @@ def is_kernel(package, target):
     return re.fullmatch(rf"linux-image-.*-{re.escape(target)}", package) is not None
 
 
-def next_kernel_build(index, target):
+def next_kernel_build(index, target, floor=0):
     """The kernel's Debian revision for a build from scratch: one above every kernel already in
-    sbp's repo. The kernel counts its own builds from there (populate_build.sh seeds .version
-    from BUILD); reprepro silently keeps a higher version over a lower one, so it must never go back."""
-    return 1 + max((revision(f["Version"]) for f in index if is_kernel(f["Package"], target)), default=0)
+    sbp's repo, and above floor, the revisions given out that the repo may no longer show
+    (kernel_floor). The kernel counts its own builds from there (populate_build.sh seeds .version
+    from BUILD); reprepro silently keeps a higher version over a lower one, and a version given
+    out names one build only, so it must never go back."""
+    return 1 + max([floor, *(revision(f["Version"]) for f in index if is_kernel(f["Package"], target))])
+
+
+def kernel_mark(names):
+    """The volume's mark: the highest kernel revision it has given out. A build from scratch takes
+    every kernel out of sbp's repo before sbp runs (drop_kernels), so after one that failed or was
+    stopped the repo shows none of the revisions given out before it, and pib package sees no other
+    workspace's custom-debs/ (kernel_floor reads this one's only)."""
+    return stamp(names["linux"] + ".revision")
+
+
+def read_mark(names):
+    try:
+        return int(kernel_mark(names).read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+def raise_mark(names, n):
+    """Raise the volume's mark to n; it never goes down. Replaced whole: half written, it would
+    read as no mark at all."""
+    if n > read_mark(names):
+        mark = kernel_mark(names)
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(f"{mark}.tmp")
+        tmp.write_text(f"{n}\n")
+        tmp.replace(mark)
+
+
+def kernel_floor(ws, names, target):
+    """The highest kernel revision given out that sbp's repo may no longer show: the volume's mark,
+    and the kernel pib package put in this workspace's custom-debs/, which outlives the volume
+    (docker volume rm, another PIB_PACKAGE_VOLUME). So a revision is never given out twice on one
+    volume, and a new volume counts on from the workspace's kernel. A kernel built elsewhere
+    (SiMa.ai's 6.18.3-2796, put there by hand) does not count: its numbers are not pib package's."""
+    ours = [revision(f.get("Version", "")) for f, _ in workspace_debs(ws)
+            if is_kernel(f.get("Package", ""), target) and f.get("Maintainer", "").startswith(BUILT_HERE)]
+    return max([read_mark(names), *ours])
 
 
 def kernel_glob(ws, target):
@@ -701,6 +744,15 @@ def root_owned(deb):
 
 def deb_package(deb):
     return cli.run(["dpkg-deb", "-f", deb, "Package"]).strip()
+
+
+def workspace_debs(ws):
+    """[(fields, path)] of the .debs in custom-debs/, fields their Package, Version and Maintainer."""
+    out = []
+    for d in sorted((ws / cli.DEBS).glob("*.deb")):
+        text = cli.run(["dpkg-deb", "-f", d, "Package", "Version", "Maintainer"])
+        out.append((dict(ln.split(": ", 1) for ln in text.splitlines() if ": " in ln), d))
+    return out
 
 
 def copy_debs(ws, entries, drop=()):
@@ -810,39 +862,77 @@ def drop_kernels(index, target):
         cli.run(["reprepro", "-b", repo_dir(), "remove", cli.container_codename(), *names])
 
 
-def build_kernel(a, tree, env, flags, index, target, names, commit, fit_crt, config):
+def build_kernel(a, tree, env, flags, index, target, names, commit, fit_crt, config, ws):
     """Run sbp for the kernel. Its work tree is rebuilt from scratch whenever the source (the
     commit), its recipe or the FIT key changed: sbp's done markers follow none of them, and only a
     full rebuild re-fetches and re-signs. The pinned branch only carries sbp's clone and is not
     part of the source. The stamp names what the work tree holds, so it is written only once sbp
-    succeeded."""
+    succeeded. A build from scratch counts its revision above every one given out (kernel_floor)
+    and marks it given out before it empties sbp's repo of kernels: a build that fails after that
+    has used it up."""
     st = stamp(names["linux"])
     source = " ".join((commit, "recipe:" + recipe(tree, config, skip=BRANCH_LINE),
                        "fit:" + cli.sha256(fit_crt)[:16]))
     tasks = a.tasks
     if (work() / "packages" / names["linux"]).exists() and (not st.exists() or st.read_text() != source):
+        why = ("the kernel source, recipe or FIT key changed" if st.exists() else
+               "the kernel's last build from scratch did not finish")
         if tasks not in (None, "clean+"):
-            cli.die(f"the kernel source, recipe or FIT key changed ({source}): it is built from scratch, "
-                    f"so -t {tasks} does not apply; drop it")
+            cli.die(f"{why} ({source}): it is built from scratch, so -t {tasks} does not apply; drop it")
         tasks = "clean+"
-        print(f"pib: the kernel source, recipe or FIT key changed ({source}): building it from scratch")
+        print(f"pib: {why} ({source}): building it from scratch")
         if not a.dry_run:
             st.unlink(missing_ok=True)
     elif not a.dry_run and not st.exists():
         write_stamp(names["linux"], source)  # a first build: its work tree comes from this source
-    env["BUILD"] = str(next_kernel_build(index, target))  # counted first: numbers only go up
+    env["BUILD"] = str(next_kernel_build(index, target, kernel_floor(ws, names, target)))  # numbers only go up
     scratch = tasks == "clean+" or not (work() / "packages" / names["linux"]).exists()
     if scratch and not a.dry_run:
+        if tasks == "clean+":  # stamped again once sbp succeeded: until then a retry builds from scratch
+            st.unlink(missing_ok=True)  # too, even after sbp stopped before its own clean
+        raise_mark(names, int(env["BUILD"]))
         drop_kernels(index, target)
     run_sbp(tree, env, ["package", "-p", names["linux"], *(["-t", tasks] if tasks else []), *flags])
     if not a.dry_run:
         write_stamp(names["linux"], source)
+        # the kernel's own counter takes a rebuild in the same work tree past BUILD
+        built = [revision(f["Version"]) for f in packages_index() if is_kernel(f["Package"], target)]
+        raise_mark(names, max(built, default=0))
 
 
 def module_id(index, kernel, tree, configs, m):
     """What a module's stamp holds: the kernel headers it compiled against, and its recipe."""
     heads = headers_id(index, kernel)
     return heads and f"{heads} recipe:{recipe(tree, configs[m])}"
+
+
+def check_workspace_kernel(ws, index, target):
+    """Modules asked for alone are built against the kernel in sbp's repo, which every workspace on
+    the pib-package volume shares: it may be another workspace's by now. It must be the very
+    linux-image copy_debs put in this workspace's custom-debs/ (byte for byte: pib sign-debs only
+    adds a .sig), with its headers in the repo (the same version, so the same build: a revision is
+    never given out twice on a volume), or the image would carry modules built for a kernel it does
+    not boot. Checked before built_kernel, which would report on another workspace's kernel as if
+    it were this one's; stops before sbp runs."""
+    images = [f for f in index if is_kernel(f["Package"], target)]
+    debs = workspace_debs(ws)
+    image = next((f for f in images for g, d in debs
+                  if g.get("Package") == f["Package"] and cli.sha256(d) == f.get("SHA256")), None)
+    if image is None:
+        theirs = ", ".join(sorted(f"{f['Package']} {f['Version']}" for f in images))
+        ours = ", ".join(sorted(f"{g['Package']} {g.get('Version', '')}" for g, _ in debs
+                                if is_kernel(g.get("Package", ""), target)))
+        if not ours:
+            cli.die(f"custom-debs/ holds no kernel, and modules are built against the pib-package volume's "
+                    f"({theirs}), which this workspace's image does not install: build this workspace's "
+                    "kernel first (pib package -p linux)")
+        cli.die(f"custom-debs/ holds {ours}, but the pib-package volume's kernel is another build ({theirs}), "
+                "perhaps another workspace's: they share the volume, and modules built now would go with it. "
+                "Build this workspace's kernel again first: pib package -p linux, from the source it was "
+                "built from (the same --kernel-url and --kernel-ref, or PIB_KERNEL_* settings)")
+    if not headers_of(index, image):
+        cli.die(f"sbp's repo holds {image['Package']} {image['Version']} without its headers, which modules "
+                "are built against: build the kernel again from scratch (pib package -p linux -t clean+)")
 
 
 def build_modules(a, tree, env, flags, index, modules, names, kernel, explicit, configs):
@@ -865,6 +955,10 @@ def build_modules(a, tree, env, flags, index, modules, names, kernel, explicit, 
     if not a.dry_run:
         for m in stale:
             write_stamp(names[m], current[m] or "")
+
+
+LACKS_KERNEL = ("sbp's repo lacks the kernel after the build: build it again from scratch "
+                "(pib package -p linux -t clean+)")
 
 
 def cmd_package(argv):
@@ -916,15 +1010,19 @@ def cmd_package(argv):
     index = packages_index()
     if "linux" in picked:
         build_kernel(a, tree, env, flags, index, target, names, commit, ws / "keys/fit-signing.crt",
-                     CONFIGS["linux"])
+                     CONFIGS["linux"], ws)
         if not a.dry_run:
             index = packages_index()
     kernel = None
-    if not a.dry_run:
-        if any(is_kernel(f["Package"], target) for f in index):
+    alone = modules and "linux" not in picked
+    if not a.dry_run or alone:  # a dry run builds no kernel: only modules alone read the repo's as it is
+        have = any(is_kernel(f["Package"], target) for f in index)
+        if modules and not have:
+            cli.die(LACKS_KERNEL if "linux" in picked else "build the kernel first: pib package -p linux")
+        if alone:
+            check_workspace_kernel(ws, index, target)
+        if have:
             kernel = built_kernel(index, ws, target)
-        if modules and not kernel:
-            cli.die("build the kernel first: pib package -p linux")
     if modules:
         build_modules(a, tree, env, flags, index, modules, names, kernel, explicit="linux" not in picked,
                       configs=CONFIGS)
@@ -935,15 +1033,22 @@ def cmd_package(argv):
         return
     entries = wanted(index, picked, target, kernel)
     missing = [p for p in picked if p in MODULES and not any(f["Package"] == names[p] for f in entries)]
-    if missing or ("linux" in picked and not kernel):
-        cli.die(f"sbp's repo lacks {', '.join(names[m] for m in missing) or 'the kernel'} after the build")
+    if "linux" in picked and not kernel:
+        cli.die(LACKS_KERNEL)
+    if missing:
+        cli.die(f"sbp's repo lacks {', '.join(names[m] for m in missing)} after the build")
     # A module package not built against this kernel must not stay next to it: dropped, so the
-    # image takes SiMa.ai's (--no-modules) or the user rebuilds it (pib package -p <module>).
+    # image takes SiMa.ai's (--no-modules) or the user rebuilds it (pib package -p <module>). The
+    # module's stamp is the volume's, which every workspace shares: it speaks for the module in
+    # custom-debs/ only when that is the very build in sbp's repo.
     drop = []
     if "linux" in picked:
+        debs = workspace_debs(ws)
         for m in MODULES:
-            current = module_id(index, kernel, tree, CONFIGS, m)
-            if m not in picked and (not stamp(names[m]).exists() or stamp(names[m]).read_text() != current):
+            built = next((f for f in index if f["Package"] == names[m]), {})
+            ours = all(cli.sha256(d) == built.get("SHA256") for f, d in debs if f.get("Package") == names[m])
+            if m not in picked and (not ours or not stamp(names[m]).exists() or
+                                    stamp(names[m]).read_text() != module_id(index, kernel, tree, CONFIGS, m)):
                 drop.append(names[m])
     copied = copy_debs(ws, entries, drop)
     fit_report(copied)
