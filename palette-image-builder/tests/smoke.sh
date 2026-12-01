@@ -6,24 +6,36 @@ root="$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)"
 output="${PIB_TEST_OUTPUT:-$root/test-output}"
 mkdir -p "$output"
 output="$(CDPATH='' cd -- "$output" && pwd)"
+cleanup() { bash "$root/ci/cleanup-signing-material.sh" "$output"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+example=${PIB_EXAMPLE:-custom-image}
+case "$example" in custom-image|neat-minimal) ;; *) echo "Unknown PIB_EXAMPLE" >&2; exit 2 ;; esac
 pib="$root/host/pib"
 cd "$output"
 "$pib" doctor
-"$pib" init workspace --example custom-image
+"$pib" init workspace --example "$example"
 cd workspace
 # Prove the installed example spec is the checked-in input, not a generated recipe.
-cmp "$root/examples/custom-image/image.yaml" image.yaml
+cmp "$root/examples/$example/image.yaml" image.yaml
 "$pib" keys init --cn 'PIB CI Test Only'
 mkdir -m 700 ../secure
 mv keys/ca.key ../secure/
-"$pib" shell -c 'dpkg-deb --root-owner-group --build package-root custom-debs/pib-example-app_1.0.0_all.deb'
+if [[ "$example" == neat-minimal ]]; then
+    docker run --rm --entrypoint python3 -v "$PWD:/workspace" "$PIB_IMAGE" /workspace/prepare.py
+else
+    "$pib" shell -c 'dpkg-deb --root-owner-group --build package-root custom-debs/pib-example-app_1.0.0_all.deb'
+fi
 "$pib" sign-debs
 "$pib" verify-debs
 "$pib" build --sign --supplier 'PIB CI Test Only'
 "$pib" verify
+inspector=inspect-payload.py
+[[ "$example" != neat-minimal ]] || inspector=inspect-neat-payload.py
 # Inspect the signed payload without mounting it or using devices.
 docker run --rm --network none --entrypoint python3 \
     -v "$PWD:/workspace:ro" -v "$root/tests:/tests:ro" \
-    -v "$root/examples/custom-image:/example:ro" \
-    "$PIB_IMAGE" /tests/inspect-payload.py
+    -v "$root/examples/$example:/example:ro" \
+    "$PIB_IMAGE" "/tests/$inspector"
 printf 'PIB custom-image qualification passed; artifacts: %s/out\n' "$PWD"

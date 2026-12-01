@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Stage only verified public image artifacts for sdk/sample-image publication."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+import yaml
+
+
+def checksum(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def prepare(workspace, output, source_sha):
+    workspace, output = Path(workspace).resolve(), Path(output)
+    if not re.fullmatch(r'[0-9a-f]{40}', source_sha):
+        raise ValueError('source-sha must be a full Git commit SHA')
+    if output.exists() and any(output.iterdir()):
+        raise ValueError('output directory must be empty')
+    spec = yaml.safe_load((workspace / 'image.yaml').read_text())
+    swus = [p for p in (workspace / 'out').glob(f"elxr-{spec['base']}-{spec['target']}-{spec['version']}-*.swu")
+            if not p.name.endswith('.unsigned.swu')]
+    if len(swus) != 1:
+        raise ValueError('expected exactly one current signed SWU')
+    swu = swus[0]
+    manifest = json.loads(swu.with_suffix('.manifest.json').read_text())
+    if any(str(manifest[k]) != str(spec[k]) for k in ('version', 'release')):
+        raise ValueError('image manifest does not match the recipe')
+    # Explicit allowlist: never recursively copy out/, keys/, or the workspace.
+    inputs = [swu, swu.with_suffix('.manifest.json'), swu.with_suffix('.cdx.json'),
+              workspace / 'keys/ca.crt', workspace / 'image.yaml', workspace / 'versions.json']
+    for path in inputs:
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(workspace):
+            raise ValueError(f'expected a regular public artifact: {path.name}')
+    # Copy and validate the already generated archive checksum, without changing
+    # the bytes/signature of the SWU or trusting a filename alone.
+    expected = dict((line.split('  ', 1)[1], line.split('  ', 1)[0])
+                    for line in (workspace / 'out/SHA256SUMS').read_text().splitlines())
+    for path in inputs[:3]:
+        if checksum(path) != expected.get(path.name):
+            raise ValueError(f'checksum mismatch: {path.name}')
+    if b'PRIVATE KEY' in inputs[3].read_bytes():
+        raise ValueError('CA certificate must not contain a private key')
+    output.mkdir(parents=True, exist_ok=True)
+    for path in inputs:
+        shutil.copyfile(path, output / path.name)
+    # Verify the exact staged archive/CA pair, after copying and before upload.
+    subprocess.run(['pib', 'verify', str((output / swu.name).resolve()),
+                    '--ca', str((output / 'ca.crt').resolve()),
+                    '--manifest', str((output / swu.with_suffix('.manifest.json').name).resolve())],
+                   cwd=workspace, check=True)
+    payloads = sorted(output.iterdir())
+    (output / 'SHA256SUMS').write_text(''.join(f'{checksum(p)}  {p.name}\n' for p in payloads))
+    payloads.append(output / 'SHA256SUMS')
+    metadata = {
+        'name': 'sample-image', 'version': str(spec['version']), 'release': source_sha,
+        'description': 'Minimal Modalix eLxr image with Neat, system PyNeat/pip, sima-cli and Sentinel',
+        'platforms': [{'type': 'board', 'compatible_with': [spec['target']], 'version': str(spec['release'])}],
+        'resources': [p.name for p in payloads],
+        'resources-checksum': {p.name: checksum(p) for p in payloads},
+        'selectable-resources': [],
+        'size': {'download': f'{sum(p.stat().st_size for p in payloads) / 2**20:.1f}MB', 'install': '3GB'},
+        'installation': {'script': '', 'post-message':
+            f'Download {swu.name} and ca.crt from this same build.\n'
+            f'Install manually: sima-cli update --ip <device-ip> {swu.name} --signing-cert ca.crt\n'
+            'Development image login: sima / edgeai; root is password-locked.\n'
+            'The CA is unique to this build. SSH access is required for this update command.\n'},
+    }
+    (output / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    return metadata
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--workspace', required=True, type=Path)
+    parser.add_argument('--output-dir', required=True, type=Path)
+    parser.add_argument('--source-sha', required=True)
+    args = parser.parse_args()
+    prepare(args.workspace, args.output_dir, args.source_sha)

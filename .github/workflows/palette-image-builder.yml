@@ -99,6 +99,45 @@ jobs:
         run: |
           set -o pipefail
           palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-smoke.log"
+      - name: Build and qualify the minimal Neat SWU
+        if: matrix.arch == 'aarch64'
+        env:
+          PIB_IMAGE: palette-image-builder:neat-ci
+          PIB_EXAMPLE: neat-minimal
+          PIB_TEST_OUTPUT: ${{ runner.temp }}/pib-neat-smoke
+          PIB_DEB_CACHE: ${{ runner.temp }}/pib-debs
+        run: |
+          set -euo pipefail
+          docker build --build-arg PIB_BASE_IMAGE=palette-image-builder:ci \
+            -f palette-image-builder/examples/neat-minimal/Dockerfile \
+            -t "$PIB_IMAGE" palette-image-builder
+          set -o pipefail
+          palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-neat-smoke.log"
+      - name: Stage the signed SWU and matching public CA
+        if: matrix.arch == 'aarch64'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/pib-swu-package"
+          docker run --rm --entrypoint python3 \
+            -v "${RUNNER_TEMP}/pib-neat-smoke/workspace:/workspace:ro" \
+            -v "$PWD/palette-image-builder/ci:/ci:ro" \
+            -v "${RUNNER_TEMP}/pib-swu-package:/publish" \
+            palette-image-builder:neat-ci /ci/prepare_swu_package.py \
+            --workspace /workspace --output-dir /publish --source-sha "$GITHUB_SHA"
+      - name: Discard generated signing identities
+        if: always()
+        run: |
+          if [[ -f palette-image-builder/ci/cleanup-signing-material.sh ]]; then
+            bash palette-image-builder/ci/cleanup-signing-material.sh \
+              "${RUNNER_TEMP}/pib-smoke" "${RUNNER_TEMP}/pib-neat-smoke"
+          fi
+      - name: Upload the public SWU publication package
+        if: matrix.arch == 'aarch64' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdk-sample-image
+          path: ${{ runner.temp }}/pib-swu-package/
+          if-no-files-found: error
+          retention-days: 7
       - name: Identify qualified package-cache contents
         id: deb-cache-content
         env:
@@ -144,6 +183,7 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/pib-smoke.log
+            ${{ runner.temp }}/pib-neat-smoke.log
             ${{ runner.temp }}/pib-smoke/workspace/configs/images/mmdebstrap.log
             ${{ runner.temp }}/pib-smoke/workspace/image.yaml
             ${{ runner.temp }}/pib-smoke/workspace/out/*.manifest.json
@@ -353,3 +393,20 @@ jobs:
           cd "$RUNNER_TEMP/pib-installed-project"
           "$HOME/.local/bin/pib" init project --example custom-image
           cmp "$GITHUB_WORKSPACE/palette-image-builder/examples/custom-image/image.yaml" project/image.yaml
+
+  publish-swu-package:
+    name: Publish signed SWU and matching CA to Vulcan
+    if: github.event_name != 'pull_request'
+    needs: [build, publish-install-package]
+    permissions:
+      contents: read
+      actions: write
+      id-token: write
+    uses: sima-neat/.github/.github/workflows/vulcan-publish-artifacts.yml@main
+    with:
+      aws_region: us-west-2
+      environment_name: ${{ vars.VULCAN_ENV || 'production' }}
+      artifact_pattern: sdk-sample-image
+      artifact_folder: sample-image
+      artifact_glob: "**/*"
+      min_artifact_count: 8
