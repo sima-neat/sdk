@@ -1,0 +1,9 @@
+keys/*.key
+keys/*.secret.asc
+keys/.pib-renew-*/
+out/
+build/
+downloads/
+custom-debs/*.deb
+custom-debs/*.deb.sig
+__pycache__/

@@ -99,3 +99,36 @@ pib verify
 
 - [예제 이미지](palette-image-builder-example.md): 포함된 애플리케이션 패키지, 설정, 서비스를 단계별로 빌드합니다.
 - [Palette Image Builder 참조](palette-image-builder-reference.md): 명령, 사용자 지정 규칙, 서명, 문제 해결, 보드 작업.
+
+## CI 샘플 이미지 다운로드
+
+CI는 `sdk/pib` 설치 프로그램 패키지와 함께 최소 구성 Modalix 이미지를
+`sdk/neat-minimal`에 게시합니다. Neat 샘플 레시피는
+[examples/neat-minimal](../palette-image-builder/examples/neat-minimal/README.md)에
+설명되어 있습니다. Neat/PyNeat 0.6.2, sima-cli 2.1.23, 버전이 고정된 Sentinel,
+시스템 pip가 포함됩니다. 콘솔과 SSH에는 `sima / edgeai`로 로그인할 수 있으며,
+root 비밀번호는 잠긴 상태로 유지됩니다.
+
+각 빌드에서 새로운 서명 키와 인증서를 생성합니다. CI는 서명된 SWU, 해당 빌드의
+`ca.crt`, 이미지 매니페스트, CycloneDX SBOM, 레시피와 버전 고정 정보, 체크섬,
+다운로드 메타데이터만 게시합니다. 서명용 개인 키와 임시 서명자 인증서 파일은
+빌드가 실패한 경우에도 삭제합니다. 지속적으로 보관할 서명 시크릿은 필요하지 않습니다.
+
+원하는 브랜치 또는 태그를 선택하고 패키지 메타데이터를 통해 리소스를 다운로드합니다.
+
+```bash
+sima-cli neat install sdk/neat-minimal@develop --download-only --install-dir neat-minimal
+```
+
+파일은 동일한 `sdk/<ref>/<commit>/neat-minimal/` 패키지에 게시됩니다.
+게시된 리소스 체크섬으로 다운로드한 파일을 검증합니다. 그런 다음 호환되는 보드에
+SSH로 접속할 수 있는 상태에서 다음 명령을 실행합니다.
+
+```bash
+sima-cli update --ip <device-ip> <downloaded-image>.swu --signing-cert ca.crt
+```
+
+CA는 CI 빌드마다 바뀌므로 보드가 이전 CA를 신뢰하더라도 다음 빌드를 자동으로
+신뢰하지는 않습니다. 이 개발용 이미지를 수동으로 업데이트할 때는 선택한
+아티팩트 게시 채널을 신뢰의 근거로 사용합니다. 다운로드 메타데이터가 보드를
+자동으로 플래시하지는 않습니다.
