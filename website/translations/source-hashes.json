@@ -1,25 +1,25 @@
 {
   "uk": {
     "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "1f7e10267fe2805bf5eb70cbff60ee1c45cb30ecda99dcbec688483c34cf4fa6",
+    "palette-image-builder.md": "ee98d6171dc3fe0067d23be4cd7fb89b0b089ab83439b99106238d415c0c3741",
     "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
     "palette-image-builder-reference.md": "16920a7e7683c3bfc00f97a3814e9473b06de4b142f08598e66254823b5c50b9"
   },
   "ja": {
     "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "1f7e10267fe2805bf5eb70cbff60ee1c45cb30ecda99dcbec688483c34cf4fa6",
+    "palette-image-builder.md": "ee98d6171dc3fe0067d23be4cd7fb89b0b089ab83439b99106238d415c0c3741",
     "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
     "palette-image-builder-reference.md": "16920a7e7683c3bfc00f97a3814e9473b06de4b142f08598e66254823b5c50b9"
   },
   "ko": {
     "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "1f7e10267fe2805bf5eb70cbff60ee1c45cb30ecda99dcbec688483c34cf4fa6",
+    "palette-image-builder.md": "ee98d6171dc3fe0067d23be4cd7fb89b0b089ab83439b99106238d415c0c3741",
     "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
     "palette-image-builder-reference.md": "16920a7e7683c3bfc00f97a3814e9473b06de4b142f08598e66254823b5c50b9"
   },
   "zh-Hant": {
     "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "1f7e10267fe2805bf5eb70cbff60ee1c45cb30ecda99dcbec688483c34cf4fa6",
+    "palette-image-builder.md": "ee98d6171dc3fe0067d23be4cd7fb89b0b089ab83439b99106238d415c0c3741",
     "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
     "palette-image-builder-reference.md": "16920a7e7683c3bfc00f97a3814e9473b06de4b142f08598e66254823b5c50b9"
   }

@@ -102,7 +102,7 @@ pib verify
 
 ## 下載 CI 範例映像檔
 
-CI 會將精簡版 Modalix 映像檔發佈至 `sdk/sample-image`，與 `sdk/pib`
+CI 會將精簡版 Modalix 映像檔發佈至 `sdk/neat-minimal`，與 `sdk/pib`
 安裝程式套件並列。Neat 範例的建置配方說明位於
 [examples/neat-minimal](../palette-image-builder/examples/neat-minimal/README.md)。
 此映像檔包含 Neat/PyNeat 0.6.2、sima-cli 2.1.23、固定版本的 Sentinel
@@ -116,10 +116,10 @@ CI 會將精簡版 Modalix 映像檔發佈至 `sdk/sample-image`，與 `sdk/pib`
 選擇所需的分支或標籤，透過套件中繼資料下載整組資源：
 
 ```bash
-sima-cli neat install sdk/sample-image@develop --download-only --install-dir sample-image
+sima-cli neat install sdk/neat-minimal@develop --download-only --install-dir neat-minimal
 ```
 
-所有檔案會發佈在同一個 `sdk/<ref>/<commit>/sample-image/` 套件下。
+所有檔案會發佈在同一個 `sdk/<ref>/<commit>/neat-minimal/` 套件下。
 請使用已發佈的資源檢查碼驗證下載的檔案。接著，在可透過 SSH 連線至相容
 開發板的情況下，執行：
 

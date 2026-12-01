@@ -1,6 +1,6 @@
 # Minimal Neat image example
 
-CI publishes this example and its public trust material as `sdk/sample-image`.
+CI publishes this example and its public trust material as `sdk/neat-minimal`.
 System `pip` is included through Debian's `python3-pip` package.
 
 A minimal eLxr/Modalix image with software installed before first boot:

@@ -42,6 +42,7 @@ class SWUPublication(unittest.TestCase):
             out = root / 'public'
             with patch.object(package.subprocess, 'run') as verify:
                 metadata = package.prepare(ws, out, 'a' * 40)
+            self.assertEqual(metadata['name'], 'neat-minimal')
             self.assertEqual(len(list(out.iterdir())), 8)
             self.assertEqual(set(metadata['resources']) | {'metadata.json'}, {p.name for p in out.iterdir()})
             self.assertNotIn('swu-signing.key', metadata['resources'])

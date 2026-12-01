@@ -134,7 +134,7 @@ jobs:
         if: matrix.arch == 'aarch64' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: sdk-sample-image
+          name: sdk-neat-minimal
           path: ${{ runner.temp }}/pib-swu-package/
           if-no-files-found: error
           retention-days: 7
@@ -406,7 +406,7 @@ jobs:
     with:
       aws_region: us-west-2
       environment_name: ${{ vars.VULCAN_ENV || 'production' }}
-      artifact_pattern: sdk-sample-image
-      artifact_folder: sample-image
+      artifact_pattern: sdk-neat-minimal
+      artifact_folder: neat-minimal
       artifact_glob: "**/*"
       min_artifact_count: 8

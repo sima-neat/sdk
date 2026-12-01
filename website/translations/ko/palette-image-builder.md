@@ -103,7 +103,7 @@ pib verify
 ## CI 샘플 이미지 다운로드
 
 CI는 `sdk/pib` 설치 프로그램 패키지와 함께 최소 구성 Modalix 이미지를
-`sdk/sample-image`에 게시합니다. Neat 샘플 레시피는
+`sdk/neat-minimal`에 게시합니다. Neat 샘플 레시피는
 [examples/neat-minimal](../palette-image-builder/examples/neat-minimal/README.md)에
 설명되어 있습니다. Neat/PyNeat 0.6.2, sima-cli 2.1.23, 버전이 고정된 Sentinel,
 시스템 pip가 포함됩니다. 콘솔과 SSH에는 `sima / edgeai`로 로그인할 수 있으며,
@@ -117,10 +117,10 @@ root 비밀번호는 잠긴 상태로 유지됩니다.
 원하는 브랜치 또는 태그를 선택하고 패키지 메타데이터를 통해 리소스를 다운로드합니다.
 
 ```bash
-sima-cli neat install sdk/sample-image@develop --download-only --install-dir sample-image
+sima-cli neat install sdk/neat-minimal@develop --download-only --install-dir neat-minimal
 ```
 
-파일은 동일한 `sdk/<ref>/<commit>/sample-image/` 패키지에 게시됩니다.
+파일은 동일한 `sdk/<ref>/<commit>/neat-minimal/` 패키지에 게시됩니다.
 게시된 리소스 체크섬으로 다운로드한 파일을 검증합니다. 그런 다음 호환되는 보드에
 SSH로 접속할 수 있는 상태에서 다음 명령을 실행합니다.
 

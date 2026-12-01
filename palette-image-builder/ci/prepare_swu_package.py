@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage only verified public image artifacts for sdk/sample-image publication."""
+"""Stage only verified public image artifacts for sdk/neat-minimal publication."""
 import argparse
 import hashlib
 import json
@@ -58,7 +58,7 @@ def prepare(workspace, output, source_sha):
     (output / 'SHA256SUMS').write_text(''.join(f'{checksum(p)}  {p.name}\n' for p in payloads))
     payloads.append(output / 'SHA256SUMS')
     metadata = {
-        'name': 'sample-image', 'version': str(spec['version']), 'release': source_sha,
+        'name': 'neat-minimal', 'version': str(spec['version']), 'release': source_sha,
         'description': 'Minimal Modalix eLxr image with Neat, system PyNeat/pip, sima-cli and Sentinel',
         'platforms': [{'type': 'board', 'compatible_with': [spec['target']], 'version': str(spec['release'])}],
         'resources': [p.name for p in payloads],

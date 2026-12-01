@@ -102,7 +102,7 @@ pib verify
 
 ## Завантаження прикладу образу з CI
 
-CI публікує мінімальний образ Modalix у `sdk/sample-image` поруч із пакетом
+CI публікує мінімальний образ Modalix у `sdk/neat-minimal` поруч із пакетом
 інсталятора `sdk/pib`. Рецепт прикладу Neat описано в
 [examples/neat-minimal](../palette-image-builder/examples/neat-minimal/README.md).
 Він містить Neat/PyNeat 0.6.2, sima-cli 2.1.23, зафіксовану версію Sentinel,
@@ -118,10 +118,10 @@ CI публікує мінімальний образ Modalix у `sdk/sample-ima
 Завантажте набір ресурсів за метаданими пакета, вибравши потрібну гілку або тег:
 
 ```bash
-sima-cli neat install sdk/sample-image@develop --download-only --install-dir sample-image
+sima-cli neat install sdk/neat-minimal@develop --download-only --install-dir neat-minimal
 ```
 
-Файли публікуються в одному пакеті `sdk/<ref>/<commit>/sample-image/`.
+Файли публікуються в одному пакеті `sdk/<ref>/<commit>/neat-minimal/`.
 Перевірте завантажені файли за опублікованими контрольними сумами ресурсів.
 Потім, маючи робочий доступ SSH до сумісної плати, виконайте:
 

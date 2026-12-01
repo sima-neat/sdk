@@ -128,7 +128,7 @@ See [media and partition layout](palette-image-builder-reference.md#media-and-pa
 
 ## Download the CI sample image
 
-CI publishes a minimal Modalix image under `sdk/sample-image`, alongside the
+CI publishes a minimal Modalix image under `sdk/neat-minimal`, alongside the
 `sdk/pib` installer package. The Neat sample recipe is documented in
 [examples/neat-minimal](../palette-image-builder/examples/neat-minimal/README.md).
 It includes Neat/PyNeat 0.6.2, sima-cli 2.1.23, pinned Sentinel, system pip,
@@ -142,10 +142,10 @@ are discarded, including on failure. No persistent signing secrets are needed.
 Download the resource set using the package metadata (select the intended ref):
 
 ```bash
-sima-cli neat install sdk/sample-image@develop --download-only --install-dir sample-image
+sima-cli neat install sdk/neat-minimal@develop --download-only --install-dir neat-minimal
 ```
 
-The files are published under the same `sdk/<ref>/<commit>/sample-image/` package.
+The files are published under the same `sdk/<ref>/<commit>/neat-minimal/` package.
 Use the published resource checksums to verify the downloaded files. Then,
 with working SSH access to a compatible board:
 
