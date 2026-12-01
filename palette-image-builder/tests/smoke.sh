@@ -3,15 +3,24 @@
 set -euo pipefail
 root="$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)"
 : "${PIB_IMAGE:?Set PIB_IMAGE to the image under test}"
+example=${PIB_EXAMPLE:-custom-image}
+case "$example" in custom-image|neat-minimal) ;; *) echo "Unknown PIB_EXAMPLE" >&2; exit 2 ;; esac
+owner=${PIB_SMOKE_OWNER:-local-$$}
+[[ "$owner" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid PIB_SMOKE_OWNER" >&2; exit 2; }
 output="${PIB_TEST_OUTPUT:-$root/test-output}"
-mkdir -p "$output"
+mkdir -p -- "$(dirname -- "$output")"
+# Atomically reserve a new directory. Never arm cleanup for existing output,
+# even if a previous smoke run left an ownership marker there.
+if ! mkdir -- "$output"; then
+    echo "PIB_TEST_OUTPUT must name an unused, nonexistent directory: $output" >&2
+    exit 2
+fi
 output="$(CDPATH='' cd -- "$output" && pwd)"
-cleanup() { bash "$root/ci/cleanup-signing-material.sh" "$output"; }
+printf '%s\n' "$owner" > "$output/.pib-smoke-owner"
+cleanup() { bash "$root/ci/cleanup-signing-material.sh" --owner "$owner" "$output"; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-example=${PIB_EXAMPLE:-custom-image}
-case "$example" in custom-image|neat-minimal) ;; *) echo "Unknown PIB_EXAMPLE" >&2; exit 2 ;; esac
 pib="$root/host/pib"
 cd "$output"
 "$pib" doctor

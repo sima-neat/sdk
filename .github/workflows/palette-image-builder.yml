@@ -22,6 +22,8 @@ jobs:
     environment: ${{ vars.VULCAN_ENV || 'production' }}
     runs-on: [self-hosted, linux, "${{ matrix.runner_arch }}", "vulcan-${{ vars.VULCAN_ENV || 'production' }}", ubuntu, default]
     timeout-minutes: 45
+    env:
+      PIB_SMOKE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
     permissions:
       contents: read
       packages: write
@@ -128,6 +130,7 @@ jobs:
         run: |
           if [[ -f palette-image-builder/ci/cleanup-signing-material.sh ]]; then
             bash palette-image-builder/ci/cleanup-signing-material.sh \
+              --owner "$PIB_SMOKE_OWNER" \
               "${RUNNER_TEMP}/pib-smoke" "${RUNNER_TEMP}/pib-neat-smoke"
           fi
       - name: Upload the public SWU publication package

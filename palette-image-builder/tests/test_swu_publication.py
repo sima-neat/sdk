@@ -101,6 +101,7 @@ esac
     def test_cleanup_after_failure_keeps_public_ca_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
+            (output / '.pib-smoke-owner').write_text('current-run\n')
             keys = output / 'workspace/keys'
             secure = output / 'secure'
             keys.mkdir(parents=True)
@@ -108,11 +109,52 @@ esac
             for name in ('ca.key', 'swu-signing.key', 'debs-signing.secret.asc', 'swu-signing.crt', 'ca.crt', 'debs-signing.asc'):
                 (keys / name).touch()
             (secure / 'ca.key').touch()
-            subprocess.run(['bash', str(ROOT / 'ci/cleanup-signing-material.sh'), str(output)], check=True)
+            cleanup = ['bash', str(ROOT / 'ci/cleanup-signing-material.sh'), '--owner', 'current-run', str(output)]
+            subprocess.run(cleanup, check=True)
             self.assertEqual({p.name for p in keys.iterdir()}, {'ca.crt', 'debs-signing.asc'})
             self.assertFalse(list(secure.iterdir()))
             # Idempotent when Actions runs cleanup again after the shell trap.
-            subprocess.run(['bash', str(ROOT / 'ci/cleanup-signing-material.sh'), str(output)], check=True)
+            subprocess.run(cleanup, check=True)
+
+    def test_rejected_smoke_run_preserves_existing_keys(self):
+        # No Docker needed: existing output must be refused before doctor/init.
+        for example in ('invalid-example', 'custom-image', 'neat-minimal'):
+            with self.subTest(example=example), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp)
+                sentinels = {
+                    output / 'secure/ca.key': b'previous CA key\x00unchanged\n',
+                    output / 'workspace/keys/swu-signing.key': b'previous leaf key\n',
+                }
+                for path, data in sentinels.items():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                (output / '.pib-smoke-owner').write_text('previous-run\n')
+                result = subprocess.run(['bash', str(ROOT / 'tests/smoke.sh')],
+                    env={**os.environ, 'PIB_IMAGE': 'must-not-run', 'PIB_TEST_OUTPUT': str(output),
+                         'PIB_EXAMPLE': example, 'PIB_SMOKE_OWNER': 'current-run'},
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn('Unknown PIB_EXAMPLE' if example == 'invalid-example' else 'unused, nonexistent', result.stderr)
+                # The Actions fallback also cannot claim an earlier run's keys.
+                subprocess.run(['bash', str(ROOT / 'ci/cleanup-signing-material.sh'),
+                                '--owner', 'current-run', str(output)], check=True)
+                for path, data in sentinels.items():
+                    self.assertEqual(path.read_bytes(), data)
+
+    def test_fallback_preserves_unclaimed_or_symlinked_marker_keys(self):
+        for marker_kind in ('missing', 'symlink'):
+            with self.subTest(marker_kind=marker_kind), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp)
+                key = output / 'workspace/keys/swu-signing.key'
+                key.parent.mkdir(parents=True)
+                key.write_bytes(b'unclaimed key must survive\n')
+                if marker_kind == 'symlink':
+                    other = output / 'other-marker'
+                    other.write_text('current-run\n')
+                    (output / '.pib-smoke-owner').symlink_to(other)
+                subprocess.run(['bash', str(ROOT / 'ci/cleanup-signing-material.sh'),
+                                '--owner', 'current-run', str(output)], check=True)
+                self.assertEqual(key.read_bytes(), b'unclaimed key must survive\n')
 
 
 if __name__ == '__main__':

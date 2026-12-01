@@ -63,8 +63,11 @@ docker run --rm --network none --entrypoint bash \
 palette-image-builder/tests/smoke.sh
 ```
 
-The smoke test requires an unused output directory (`test-output/` by default;
-`PIB_TEST_OUTPUT` overrides it). It copies the checked-in sample via `pib init --example custom-image`, checks
+The smoke test requires an output directory that does not exist yet (`test-output/`
+by default; `PIB_TEST_OUTPUT` overrides it). It claims that directory atomically
+before enabling cleanup. Cleanup, including the Actions fallback, requires its
+ownership marker to match the current run. Existing or unclaimed output is left
+untouched. It copies the checked-in sample via `pib init --example custom-image`, checks
 that the installed spec matches the source, generates a local CA, packages/signs
 the sample application, and builds/signs/verifies the image; and reads the
 signed SWU's rootfs to prove all customizations and the CA reached the payload.
