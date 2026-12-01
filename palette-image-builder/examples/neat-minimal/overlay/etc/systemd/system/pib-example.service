@@ -1,10 +1,10 @@
 [Unit]
-Description=PIB example application
+Description=Neat minimal runtime summary
 After=local-fs.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/pib-example-app
+ExecStart=/usr/bin/pib-neat-minimal
 RemainAfterExit=yes
 
 [Install]

@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory() as tmp:
     shutil.copy2(ws / 'versions.json', wheels.parent / 'versions.json')
     shutil.copy2(cache / 'manifest.json', wheels.parent / 'neat-manifest.json')
     package(root, 'sima-cli', lock['sima_cli']['version'], 'python3-venv, ca-certificates, python3-pyneat (= ' + lock['neat']['version'] + ')')
-subprocess.run(['dpkg-deb', '--root-owner-group', '--build', 'package-root', 'custom-debs/pib-example-app_1.0.0_all.deb'], check=True)
+subprocess.run(['dpkg-deb', '--root-owner-group', '--build', 'package-root', 'custom-debs/pib-neat-minimal_1.0.0_all.deb'], check=True)
 # More capacity for the runtime and Python dependencies, without selecting palette/desktop.
 params = ws / 'configs/images/image-params.yaml'
 text = params.read_text()

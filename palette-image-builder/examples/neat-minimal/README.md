@@ -52,8 +52,11 @@ pib verify
 
 `prepare.py` verifies Neat's platform manifest and each downloaded artifact,
 builds the sima-cli, system PyNeat, and Sentinel packages, and sets the minimal rootfs
-capacity to 3 GiB per slot (7 GiB initial A/B disk image). The application package,
-configuration overlay, and greeting service remain part of the example.
+capacity to 3 GiB per slot (7 GiB initial A/B disk image). The `pib-neat-minimal` Debian package installs `/usr/bin/pib-neat-minimal`.
+At startup, its summary service reports the installed platform, Neat/PyNeat,
+Python/pip, sima-cli, and Sentinel versions. It also prints commands for running
+applications and inspecting board monitoring. It does not start inference.
+The configuration overlay remains available for customization.
 
 The verified PyNeat wheel is packaged as `python3-pyneat` and installed into
 `/usr/lib/python3/dist-packages`, with system NumPy supplied by APT. The

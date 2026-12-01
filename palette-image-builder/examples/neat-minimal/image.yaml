@@ -4,11 +4,11 @@ base: minimal
 target: modalix
 slots: ab
 release: 3.0.1
-version: 3.0.1.5
+version: 3.0.1.6
 vendor: PIB Neat Example
 packages:
   add:
-    - pib-example-app
+    - pib-neat-minimal
     - sima-neat=0.6.2
     - simaai-runtime=0.6.2
     - simaai-runner=0.6.2

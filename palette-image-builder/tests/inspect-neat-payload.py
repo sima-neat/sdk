@@ -27,8 +27,9 @@ for name, expected in [('sima-neat', lock['neat']['version']),
     assert installed['version'] == expected, installed
     assert installed['origin'] == 'customer', installed
     print(f'PASS: signed manifest pins {name} {expected}')
-pkg = next(p for p in manifest['packages'] if p['name'] == 'pib-example-app')
+pkg = next(p for p in manifest['packages'] if p['name'] == 'pib-neat-minimal')
 assert pkg['version'] == '1.0.0' and pkg['origin'] == 'customer', pkg
+assert not any(p['name'] == 'pib-example-app' for p in manifest['packages'])
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     # Buffer the archive onto the container filesystem before cpio's small
@@ -48,7 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     example = Path('/example')
     for path, expected in (
-        ('/usr/bin/pib-example-app', (example / 'package-root/usr/bin/pib-example-app').read_text()),
+        ('/usr/bin/pib-neat-minimal', (example / 'package-root/usr/bin/pib-neat-minimal').read_text()),
         ('/etc/pib-example.conf', (example / 'overlay/etc/pib-example.conf').read_text()),
         ('/etc/systemd/system/pib-example.service', (example / 'overlay/etc/systemd/system/pib-example.service').read_text()),
         ('/etc/pib-example-build', 'PIB example post-install hook\n'),
@@ -59,7 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
         'stat /etc/systemd/system/multi-user.target.wants/pib-example.service',
         str(root / 'rootfs.ext4')], capture_output=True, text=True, check=True).stdout
     assert 'symlink' in link and 'pib-example.service' in link, link
-    app = subprocess.run(['debugfs', '-R', 'stat /usr/bin/pib-example-app',
+    app = subprocess.run(['debugfs', '-R', 'stat /usr/bin/pib-neat-minimal',
                           str(root / 'rootfs.ext4')], capture_output=True, text=True, check=True).stdout
     assert '0755' in app, app
     assert f'no-downgrading = "{expected_spec["version"]}"' in read('/etc/swupdate.cfg')
@@ -67,7 +68,7 @@ with tempfile.TemporaryDirectory() as tmp:
     print('PASS: image spec version, release, vendor, and update policy reached the artifacts')
     assert read('/etc/swupdate/swupdate.crt') == (ws / 'keys/ca.crt').read_text()
     status = next(p for p in read('/var/lib/dpkg/status').split('\n\n')
-                  if p.startswith('Package: pib-example-app\n'))
+                  if p.startswith('Package: pib-neat-minimal\n'))
     assert 'Status: install ok installed' in status and 'Version: 1.0.0' in status
     assert json.loads(read('/usr/share/pib-example/versions.json')) == lock
     assert 'DISTRO_VERSION = ' + lock['platform'] + '\n' in read('/etc/buildinfo')
@@ -100,6 +101,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lock['sima_cli']['version'] in run('env', 'SIMA_CLI_CHECK_FOR_UPDATE=0', 'sima-cli', '--version')
     assert run('python3', '-c', 'import pyneat, importlib.metadata as m; print(m.version("pyneat"))').strip() == lock['neat']['version']
     assert lock['sentinel']['build'] in run('simaai-sentinel', '--version')
+    summary = run('pib-neat-minimal')
+    assert 'System PyNeat: ' + lock['neat']['version'] in summary
+    assert 'Neat C++ runtime: ' + lock['neat']['version'] in summary
+    assert 'Run Neat applications' in summary
     assert 'pip ' in run('python3', '-m', 'pip', '--version')
     assert 'pip ' in run('pip', '--version')
     assert 'No broken requirements found' in run('/opt/pib-example/venv/bin/python', '-m', 'pip', 'check')
