@@ -1,26 +1,26 @@
 {
   "uk": {
     "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "6947b7505f9d4167704723f4474ab4b75a7b084770cd573411c51c7cbda7b7fd",
+    "palette-image-builder.md": "ab0b5152306a50d4abc1df3a2448a0f317aa32a21bf6b2c0d5c193f6fd5fecfc",
     "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
-    "palette-image-builder-reference.md": "16920a7e7683c3bfc00f97a3814e9473b06de4b142f08598e66254823b5c50b9"
+    "palette-image-builder-reference.md": "f3f1a05b9777a9f186e00229237fdfec3a988cbe016db2b861c26fb21748cad4"
   },
   "ja": {
     "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "6947b7505f9d4167704723f4474ab4b75a7b084770cd573411c51c7cbda7b7fd",
+    "palette-image-builder.md": "ab0b5152306a50d4abc1df3a2448a0f317aa32a21bf6b2c0d5c193f6fd5fecfc",
     "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
-    "palette-image-builder-reference.md": "16920a7e7683c3bfc00f97a3814e9473b06de4b142f08598e66254823b5c50b9"
+    "palette-image-builder-reference.md": "f3f1a05b9777a9f186e00229237fdfec3a988cbe016db2b861c26fb21748cad4"
   },
   "ko": {
     "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "6947b7505f9d4167704723f4474ab4b75a7b084770cd573411c51c7cbda7b7fd",
+    "palette-image-builder.md": "ab0b5152306a50d4abc1df3a2448a0f317aa32a21bf6b2c0d5c193f6fd5fecfc",
     "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
-    "palette-image-builder-reference.md": "16920a7e7683c3bfc00f97a3814e9473b06de4b142f08598e66254823b5c50b9"
+    "palette-image-builder-reference.md": "f3f1a05b9777a9f186e00229237fdfec3a988cbe016db2b861c26fb21748cad4"
   },
   "zh-Hant": {
     "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "6947b7505f9d4167704723f4474ab4b75a7b084770cd573411c51c7cbda7b7fd",
+    "palette-image-builder.md": "ab0b5152306a50d4abc1df3a2448a0f317aa32a21bf6b2c0d5c193f6fd5fecfc",
     "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
-    "palette-image-builder-reference.md": "16920a7e7683c3bfc00f97a3814e9473b06de4b142f08598e66254823b5c50b9"
+    "palette-image-builder-reference.md": "f3f1a05b9777a9f186e00229237fdfec3a988cbe016db2b861c26fb21748cad4"
   }
 }

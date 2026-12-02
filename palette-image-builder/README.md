@@ -24,6 +24,12 @@ manual builds without build metadata report `unknown-nogit`.
 - `deps/`: hash-locked Python requirements and commit-pinned artifact URLs/checksums.
 - `ci/image-config.py`: SDK-style GHCR repository/tag selection.
 - `examples/custom-image/`: sample image spec, application package, overlay and hook.
+- `sbp/`: the image's files for `pib package`, the opt-in kernel build (see below):
+  its run-time set-up, the `sbp` wrapper, apt/reprepro/nginx templates and the
+  default sources (the kernel's repository and branch, the lttng-modules pin).
+- `ci/`: the GHCR tag scheme (`image-config.py`) and CI's `pib package` checks: the
+  start check (`check-sbp-start.py`), and the build check (`check-sbp-build.py`), which
+  builds the stand-ins in `sbp-fixture/` with the image's sbp.
 - `tests/`: port regressions and full custom-SWU qualification.
 
 The source was imported from
@@ -32,9 +38,10 @@ at `3b3ee82d4a88fe6ad67834de83fe3db6ea9539e4`. `UPSTREAM` records provenance.
 Test workspaces, credentials, private keys, wheels, and binary archives are not
 committed. Standard Python dependencies are downloaded from PyPI with exact wheel
 hashes. SiMa Pasha and elxr-config are downloaded from the original public source
-repository at the commit above and checked against recorded SHA256 values. The
-eLxr base is selected by its pinned multi-platform OCI index. Do not update these
-dependencies from a floating branch.
+repository at the commit `deps/artifacts.json` pins
+(`2be7d8300a21a18bfa0e7c06ebdfb3cf0df7b422`) and checked against recorded SHA256
+values. The eLxr base is selected by its pinned multi-platform OCI index. Do not
+update these dependencies from a floating branch.
 
 ## Build and test locally
 
@@ -77,12 +84,143 @@ verifies its runtime and SSH login, and publishes its signed SWU and matching
 public CA under `sdk/neat-minimal` on Vulcan. Qualification logs, SBOMs,
 checksums, and manifests are retained.
 
+## Building the kernel: `pib package`
+
+`pib package -p linux` builds the Modalix kernel with sbp, SiMa.ai's package
+builder, and puts its `.deb`s in the workspace's `custom-debs/`; `pib sign-debs`
+and `pib build` then make an image with that kernel. In palette workspaces it
+also rebuilds, whenever the kernel changes, the out-of-tree kernel-module
+packages palette images carry (`smifb`, `lttng-modules`); with `--no-modules` it
+builds the kernel alone and removes module packages it built for an older kernel
+from `custom-debs/`, so the image falls back to SiMa.ai's. Asked for alone,
+`-p smifb` or `-p lttng` builds that module against the kernel in the
+workspace's `custom-debs/`; it stops when the pib-package volume, which every
+workspace shares, holds another build of the kernel (run `pib package -p linux`
+first, from the kernel source you built it from). A kernel or module is rebuilt
+from scratch whenever its source, its sbp recipe (its directory under
+`configs/packages/`) or, for the kernel, the FIT key changes. A different sbp
+alone (a newer image, or `PIB_PKGBUILD_SRC`) rebuilds nothing: `-t clean+`
+rebuilds the kernel with it, and the module packages follow the new kernel.
+securepalette is refused: its images check the kernel FIT against SiMa.ai's
+U-Boot key. `pib package --help` lists the options, and `pib package --list`
+sbp's packages and their build state.
+
+The kernel source is yours to choose; sbp builds it with SiMa.ai's recipe
+(`configs/packages/kernel/`: `simaai_modalix_defconfig`, the Debian packages and
+the signed FIT):
+
+- By default, SiMa.ai's public repository and branch, `master` of
+  `https://github.com/SiMa-ai/simaai-linux.git` (`sbp/sources.json`).
+- `--kernel-url` and `--kernel-ref` (or `PIB_KERNEL_URL` and `PIB_KERNEL_REF`,
+  for every run) name another repository, such as your fork, and a branch or
+  commit of it. The URL must be https, with no credentials: the container has
+  none.
+- `PIB_KERNEL_SRC` names a git repository on the host, a checkout or a bare
+  one: a private fork, or commits not pushed anywhere. The launcher mounts only its
+  git directory, read-only (never the working tree and its untracked files), so it
+  must be a complete clone (not `--filter`, `--shared` or a worktree), and it refuses
+  one with credentials in its git config, which the build would see. pib package
+  builds the branch checked out there (or `PIB_KERNEL_REF`) at its latest commit,
+  never uncommitted changes; the launcher counts those on the host and pib package
+  warns when they sit on the commit it builds.
+
+A branch is looked up on every run and built at its tip, whose commit pib package
+prints; when the branch moves, the next run rebuilds the kernel. A commit must be
+on a branch or tag of the repository (sbp clones those only), and is cloned with
+a branch that holds it; the same commit asked for through another branch is not
+rebuilt. The volume keeps a copy of a remote kernel repository: the first build
+downloads all of it (about 2.5 GB for SiMa.ai's), later ones only what is new, and
+sbp clones the kernel from that copy. Before a kernel build from scratch, the old
+kernels leave sbp's local repo, so a kernel of another version cannot block the
+next run. Keep the
+release's kernel version (6.18.3), defconfig name and FIT packaging, or the image
+leaves the kernel out (its pins name `linux-image-6.18.3-modalix`) or boots it
+unsigned (pib package warns when the kernel package has no FIT). Each run that copies
+a kernel also compares its SiMa.ai uapi headers with the release's: SiMa.ai's
+prebuilt userspace (libcamera's ISP, simaai-mlart) is built against those. Today
+`master` on GitHub is SiMa.ai's release 3.0: a 6.18.3 kernel with the FIT step and
+the release's uapi headers, so neither warning appears.
+
+The command runs in the same image as every other pib command (`PIB_IMAGE`, else
+the launcher's default), which carries the cross toolchain and build tools: on amd64
+the image grows from 1.94 GB to 2.5 GB in Docker (140 MB more to download). The
+Dockerfile installs them in `pib-deps` before any per-commit input (`RELEASE`, `deps/`,
+`pib/`, ...), so their layer stays cached across commits, and an image update
+downloads it again only when that package list or the base image changes;
+`pib-package-tools` then adds sbp itself and its set-up. pib package runs
+unprivileged and only after that set-up (it refuses to run inside `pib shell`), and
+it builds code fetched from the network as root inside its container, so the
+launcher shows it the workspace read-only except `custom-debs/`, and of `keys/`
+only the kernel FIT key pair
+(`keys/fit-signing.{key,crt}`, made once by `pib keys fit`). sbp's work tree,
+local repo and ccache live in the Docker volume `pib-package-<uid>`
+(`PIB_PACKAGE_VOLUME`).
+
+sbp and its package configs (`pkgbuild/` and `configs/packages/`) come from the
+same swsoc-simaai-elxr-doc commit as the image configs (`deps/artifacts.json`).
+When that commit carries both, the image build fetches them into
+`/usr/share/pib/sbp-src` and `pib package` uses them, printing the commit; a commit
+that carries only one of the two fails the image build. The image configs leave
+`configs/packages/` out, so `pib init` copies none of sbp's package configs into a
+workspace (configs given with `--configs`, `PIB_CONFIGS` or a `./configs` are
+copied whole). `PIB_PKGBUILD_SRC` names a checkout of swsoc-simaai-elxr-doc or
+SiMa.ai's swsoc-elxr to use instead of the image's while it is set, for example
+to try a newer sbp without rebuilding the image; only those two directories are
+mounted, read-only. Unset it when you are done, or it keeps replacing the image's.
+The pinned commit carries both; an image built from a commit that carries neither
+(such as 3b3ee82, the pin before) makes `pib package` stop and ask for
+`PIB_PKGBUILD_SRC`.
+
+pib package takes the kernel's repository from `sbp/sources.json`, `--kernel-url`
+or `PIB_KERNEL_SRC`, never from the URL in the sbp tree's own kernel config
+(the image's or `PIB_PKGBUILD_SRC`'s).
+`PIB_GIT_MIRRORS` serves SiMa.ai's private Bitbucket repositories, for a
+kernel named with `--kernel-url https://bitbucket.org/sima-ai/<name>.git`: a
+directory of bare mirrors (`<name>.git`) made on the host, mounted read-only, into
+which every Bitbucket URL is rewritten, so no credential enters the container.
+GitHub URLs are never rewritten. `pib package` checks a source before sbp clones
+anything: a branch and its tip are read from the mirror, so refresh it first
+(`git -C <mirror> remote update`); a commit must be in it.
+
+```bash
+docker build -t palette-image-builder:local palette-image-builder
+export PIB_IMAGE=palette-image-builder:local
+# export PIB_PKGBUILD_SRC=~/swsoc-simaai-elxr-doc  # optional: another sbp or recipe than the image's
+pib init --flavor palette my-image && cd my-image && pib keys init && pib keys fit
+pib doctor                    # on amd64, once per host boot: arm64 tools for the module builds
+pib package -p linux          # SiMa.ai's kernel: master of github.com/SiMa-ai/simaai-linux
+pib sign-debs && pib build --sign
+
+# your kernel instead: a fork and branch, or a repository on the host
+pib package -p linux --kernel-url https://github.com/<you>/simaai-linux.git --kernel-ref my-branch
+PIB_KERNEL_SRC=~/simaai-linux pib package -p linux    # its checked-out branch
+```
+
+The kernel package is `linux-image-6.18.3-modalix` with the version
+`6.18.3-<n>`: on one volume `n` is never given out twice (a failed build uses its
+number up), and a new volume counts on from the kernel `pib package` put in the
+workspace's `custom-debs/`. PIB's image pins make it win over SiMa.ai's
+6.18.3-2796. A kernel build takes about half an hour
+on 3-4 jobs and 6-8 GB on the volume (`PIB_PACKAGE_JOBS` sets the jobs; by default
+fewer when memory is short; `PIB_CCACHE_SIZE`, default 5G, bounds ccache). CI
+starts `pib package` and lists the image's sbp packages, then builds stand-ins for
+the kernel and smifb with that sbp, but no real kernel.
+
 ## CI and GHCR naming
 
 The SDK Docker workflow builds PIB in parallel with the SDK. Native Vulcan
 Ubuntu 24.04 `amd64` and `arm64` jobs build the container and run its regression
 suite. Portable installer tests run on Linux, macOS and Windows. The publish job
 combines the tested architecture digests into a multi-platform image.
+
+Each container build must also start `pib package --list` through the launcher; that runs the container
+set-up (`sbp/setup.sh`) and must list the packages with the image's own sbp, from
+the pinned commit (`ci/check-sbp-start.py`). With that sbp, `pib package` then builds
+stand-ins for the kernel and smifb, recipes shaped like the real ones and sources that
+build in seconds (`ci/check-sbp-build.py`, `ci/sbp-fixture/`), and the check reads what
+reaches `custom-debs/`: the kernel packages' numbering, a module built against the
+stand-in kernel's headers from sbp's repo, a rebuild skipped when nothing changed,
+and a failed build. No real kernel is built.
 
 After PIB publication and installer verification, the SDK workflow calls
 `.github/workflows/pib-swu.yml` with the immutable container digest. A single
@@ -130,16 +268,18 @@ only after PIB publication and install verification succeed, keeping the subfold
 available at the selected SDK commit. The package references the unit-tested multi-platform
 index by digest, so Docker selects the native image. Host installer tests run on
 Linux, macOS and Windows; post-publication jobs install the exact subfolder package
-on native Linux x86 and ARM. The bare `sdk/pib` command becomes available when this
+on native Linux x86 and ARM and start `pib package --list` with the installed
+launcher. The bare `sdk/pib` command becomes available when this
 workflow publishes from main; feature branches use `sdk/pib@<branch>`. GHCR packages must be made customer-readable by repository
-maintainers before advertising them publicly. The existing SDK package cleanup
-workflow is scoped to SDK packages; automatic PIB retention/cleanup is not added
-by this port.
+maintainers before advertising them publicly. The package cleanup workflow
+(`.github/workflows/cleanup-packages.yml`) covers PIB too: once a branch is
+deleted, it removes the branch's package and the canonical versions tagged only
+with that branch's aliases.
 
 ## Updating platform inputs
 
 Update `RELEASE`, `CODENAME`, the Pasha artifact URL/hash in `deps/artifacts.json`,
-and the upstream board-input commit together. Update the pinned eLxr OCI index and elxr-config
+the upstream board-input commit and the `pib package` sources in `sbp/sources.json` (the kernel's branch, the lttng-modules pin) together. The upstream commit also gives the image its sbp and package configs, when it carries `pkgbuild/` and `configs/packages/`: `deps/fetch-artifacts.py --sbp` fetches those two (`SBP_PARTS`) into `/usr/share/pib/sbp-src` for `pib package`, so they are not in `upstream.paths`, the board inputs. The commit must carry both: `ci/check-sbp-start.py` fails CI for an image without them, or with an sbp from another commit. Update the pinned eLxr OCI index and elxr-config
 artifact as needed. Keep standard Python versions and wheel hashes in
 `deps/debsbom-requirements.txt`; record source commits in `UPSTREAM`. Update the `upstream` commit in the same
 lock for board templates, the public APT key, nginx configuration and helper
