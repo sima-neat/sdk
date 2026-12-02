@@ -1,0 +1,189 @@
+name: Build PIB sample SWU images
+
+on:
+  workflow_call:
+    inputs:
+      image_resource:
+        description: "Immutable ghcr: PIB container digest built for this source commit."
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      image_resource:
+        description: "Immutable ghcr: PIB container digest built for the selected ref."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pib-swu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qualify:
+    name: Qualify ${{ matrix.example }} on ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            native_arch: amd64
+            runner: ubuntu-24.04
+            example: custom-image
+          - arch: aarch64
+            native_arch: arm64
+            runner: ubuntu-24.04-arm
+            example: custom-image
+          - arch: aarch64
+            native_arch: arm64
+            runner: ubuntu-24.04-arm
+            example: neat-minimal
+    env:
+      PIB_EXAMPLE: ${{ matrix.example }}
+      PIB_SMOKE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}-${{ matrix.example }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check native image-build host
+        env:
+          EXPECTED_ARCH: ${{ matrix.native_arch }}
+        run: |
+          test "$(dpkg --print-architecture)" = "$EXPECTED_ARCH"
+          docker version
+          df -h
+          echo "PIB_TEST_OUTPUT=$RUNNER_TEMP/pib-swu" >> "$GITHUB_ENV"
+          echo "PIB_DEB_CACHE=$RUNNER_TEMP/pib-debs" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull the exact published PIB container
+        env:
+          IMAGE_RESOURCE: ${{ inputs.image_resource }}
+        run: |
+          set -euo pipefail
+          image="$(python3 palette-image-builder/ci/builder_image.py --owner "$GITHUB_REPOSITORY_OWNER" "$IMAGE_RESOURCE")"
+          docker pull "$image"
+          revision="$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+          [[ "$revision" == "$GITHUB_SHA" ]] || { echo 'PIB container revision does not match source commit' >&2; exit 1; }
+          if [[ "$PIB_EXAMPLE" == neat-minimal ]]; then
+            # Add only the example's Platform 3.0.1 configuration; reuse the
+            # published builder engine and dependencies without rebuilding them.
+            docker build --build-arg "PIB_BASE_IMAGE=$image" \
+              -f palette-image-builder/examples/neat-minimal/Dockerfile \
+              -t palette-image-builder:neat-ci palette-image-builder
+            image=palette-image-builder:neat-ci
+          fi
+          echo "PIB_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Restore verified Debian downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pib-debs
+          key: pib-debs-v3-${{ matrix.arch }}-${{ matrix.example }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-lookup
+          restore-keys: |
+            pib-debs-v3-${{ matrix.arch }}-${{ matrix.example }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-
+            pib-debs-v3-${{ matrix.arch }}-${{ matrix.example }}-
+            pib-debs-v2-${{ matrix.arch }}-
+      - name: Build, sign, verify and inspect the SWU
+        run: |
+          set -o pipefail
+          palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-swu.log"
+      - name: Stage the signed Neat SWU and matching public CA
+        if: matrix.example == 'neat-minimal'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/pib-swu-package"
+          docker run --rm --entrypoint python3 \
+            -v "${PIB_TEST_OUTPUT}/workspace:/workspace:ro" \
+            -v "$PWD/palette-image-builder/ci:/ci:ro" \
+            -v "${RUNNER_TEMP}/pib-swu-package:/publish" \
+            "$PIB_IMAGE" /ci/prepare_swu_package.py \
+            --workspace /workspace --output-dir /publish --source-sha "$GITHUB_SHA"
+      - name: Discard generated signing identities
+        if: always()
+        run: |
+          if [[ -f palette-image-builder/ci/cleanup-signing-material.sh ]]; then
+            bash palette-image-builder/ci/cleanup-signing-material.sh \
+              --owner "$PIB_SMOKE_OWNER" "$PIB_TEST_OUTPUT"
+          fi
+      - name: Upload public Neat SWU package
+        if: matrix.example == 'neat-minimal' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdk-neat-minimal
+          path: ${{ runner.temp }}/pib-swu-package/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Identify qualified package-cache contents
+        id: deb-cache-content
+        env:
+          CACHE_DIR: ${{ runner.temp }}/pib-debs
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib
+          import os
+          from pathlib import Path
+          cache = Path(os.environ['CACHE_DIR'])
+          digest = hashlib.sha256()
+          for path in sorted(cache.glob('*.deb')):
+              digest.update(path.name.encode())
+              with path.open('rb') as stream:
+                  digest.update(hashlib.file_digest(stream, 'sha256').digest())
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'digest={digest.hexdigest()}\n')
+          PYTHON
+      - name: Save qualified package-cache contents
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pib-debs
+          key: pib-debs-v3-${{ matrix.arch }}-${{ matrix.example }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-${{ steps.deb-cache-content.outputs.digest }}
+      - name: Report authenticated package-cache use
+        if: always()
+        env:
+          MMDEBSTRAP_LOG: ${{ runner.temp }}/pib-swu/workspace/configs/images/mmdebstrap.log
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          log = Path(os.environ['MMDEBSTRAP_LOG'])
+          lines = [line for line in log.read_text().splitlines() if line.startswith('pib: Debian cache ')] if log.exists() else []
+          print('\n'.join(lines) or 'No package-cache report was produced.')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+              output.write('\n### Verified Debian download cache\n\n```text\n' + '\n'.join(lines) + '\n```\n')
+          PY
+      - name: Upload image qualification logs and metadata
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pib-swu-qualification-${{ matrix.arch }}-${{ matrix.example }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/pib-swu.log
+            ${{ runner.temp }}/pib-swu/workspace/configs/images/mmdebstrap.log
+            ${{ runner.temp }}/pib-swu/workspace/image.yaml
+            ${{ runner.temp }}/pib-swu/workspace/out/*.manifest.json
+            ${{ runner.temp }}/pib-swu/workspace/out/*.cdx.json
+            ${{ runner.temp }}/pib-swu/workspace/out/SHA256SUMS
+
+  publish-swu-package:
+    name: Publish signed SWU and matching CA to Vulcan
+    if: github.event_name != 'pull_request'
+    needs: qualify
+    permissions:
+      contents: read
+      actions: write
+      id-token: write
+    uses: sima-neat/.github/.github/workflows/vulcan-publish-artifacts.yml@main
+    with:
+      aws_region: us-west-2
+      environment_name: ${{ vars.VULCAN_ENV || 'production' }}
+      artifact_pattern: sdk-neat-minimal
+      artifact_folder: neat-minimal
+      artifact_glob: "**/*"
+      min_artifact_count: 8

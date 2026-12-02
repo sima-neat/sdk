@@ -113,10 +113,12 @@ CI 會將精簡版 Modalix 映像檔發佈至 `sdk/neat-minimal`，與 `sdk/pib`
 檢查碼及下載中繼資料。即使建置失敗，也會刪除簽署私密金鑰與暫存的
 簽署者憑證檔案，不需要持續保管簽署機密。
 
-選擇所需的分支或標籤，透過套件中繼資料下載整組資源：
+範例 SWU 會在 PIB 容器發佈後建置。SDK 發佈不會等待範例完成，因此 SDK 共用的
+最新版本指標可能在範例準備好之前更新。請選擇成功的 **Sample SWU images**
+工作所對應的提交。將下方的 `<commit>` 替換為該提交的完整 SHA，並選擇所需的分支或標籤：
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop --download-only --install-dir neat-minimal
+sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
 ```
 
 所有檔案會發佈在同一個 `sdk/<ref>/<commit>/neat-minimal/` 套件下。

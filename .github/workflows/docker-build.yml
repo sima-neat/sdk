@@ -32,6 +32,17 @@ jobs:
     uses: ./.github/workflows/palette-image-builder.yml
     secrets: inherit
 
+  # SWU generation uses the already published PIB digest and is deliberately
+  # absent from the SDK promotion/latest-pointer dependency chain.
+  sample-images:
+    name: Sample SWU images
+    if: github.event_name != 'pull_request'
+    needs: palette-image-builder
+    uses: ./.github/workflows/pib-swu.yml
+    with:
+      image_resource: ${{ needs.palette-image-builder.outputs.image_resource }}
+    secrets: inherit
+
   resolve-platform-config:
     name: Resolve platform package configuration
     # Same-repository PRs use the push run; fork PRs have no local push run.
@@ -841,6 +852,7 @@ jobs:
     if: github.event_name != 'pull_request'
     # Publish the shared pointer only after both SDK and PIB build/test/publish
     # chains succeed, including installation of the published PIB metadata.
+    # Sample SWUs publish independently and must not delay SDK availability.
     needs: [publish-vulcan-install-stub, palette-image-builder]
     uses: sima-neat/.github/.github/workflows/vulcan-update-latest-artifacts.yml@main
     with:

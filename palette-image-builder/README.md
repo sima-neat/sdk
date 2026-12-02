@@ -79,14 +79,29 @@ checksums, and manifests are retained.
 
 ## CI and GHCR naming
 
-The SDK Docker workflow calls `.github/workflows/palette-image-builder.yml` for
-every source commit, in parallel with the SDK build. PIB builds natively on the
-Vulcan Ubuntu 24.04 `amd64` and `arm64` runner pools used by the SDK. Each
-architecture must pass the regression
-suite and full custom minimal-SWU smoke test before its image is pushed. Pull
-requests from forks run the same qualification without logging in or publishing;
-same-repository PRs use their push-run results and skip duplicate builds. A merge job
-combines the tested immutable digests and promotes them only after both jobs pass.
+The SDK Docker workflow builds PIB in parallel with the SDK. Native Vulcan
+Ubuntu 24.04 `amd64` and `arm64` jobs build the container and run its regression
+suite. Portable installer tests run on Linux, macOS and Windows. The publish job
+combines the tested architecture digests into a multi-platform image.
+
+After PIB publication and installer verification, the SDK workflow calls
+`.github/workflows/pib-swu.yml` with the immutable container digest. Three
+independent GitHub-hosted jobs build and qualify `custom-image` on x86 and ARM,
+and `neat-minimal` on ARM. They pull the published container and verify that its
+revision matches the source commit; the Neat job adds only the example's platform
+configuration. SWU generation does not rebuild the PIB engine. All three signed
+payload checks must pass before the Neat SWU package is published to Vulcan.
+
+SDK publication waits for the PIB installer, but does not wait for sample SWUs.
+The shared SDK `latest.tag` may therefore advance before the sample package is
+ready. For sample downloads, select the commit from a successful **Sample SWU
+images** job, as described in the [download guide](../docs/palette-image-builder.md#download-the-ci-sample-image).
+A failed sample build fails its workflow check without blocking SDK availability.
+The overall Actions run still includes the sample jobs.
+
+Pull requests from forks keep full SWU qualification in the local container jobs,
+without logging in or publishing. Same-repository PRs use their push-run results
+and skip duplicate builds.
 
 Publication follows the main SDK scheme:
 
@@ -110,7 +125,7 @@ the existing Vulcan publisher with `artifact_folder: pib`. This creates
 `sdk/<ref>/<commit>/pib/metadata.json` without replacing the main SDK metadata or
 changing its root `latest.tag` itself. The SDK workflow advances that shared pointer
 only after PIB publication and install verification succeed, keeping the subfolder
-available at the selected SDK commit. The package references the qualified multi-platform
+available at the selected SDK commit. The package references the unit-tested multi-platform
 index by digest, so Docker selects the native image. Host installer tests run on
 Linux, macOS and Windows; post-publication jobs install the exact subfolder package
 on native Linux x86 and ARM. The bare `sdk/pib` command becomes available when this

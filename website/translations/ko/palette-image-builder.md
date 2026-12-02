@@ -114,10 +114,13 @@ root 비밀번호는 잠긴 상태로 유지됩니다.
 다운로드 메타데이터만 게시합니다. 서명용 개인 키와 임시 서명자 인증서 파일은
 빌드가 실패한 경우에도 삭제합니다. 지속적으로 보관할 서명 시크릿은 필요하지 않습니다.
 
-원하는 브랜치 또는 태그를 선택하고 패키지 메타데이터를 통해 리소스를 다운로드합니다.
+샘플 SWU는 PIB 컨테이너가 게시된 후 빌드됩니다. SDK 게시는 이를 기다리지 않으므로
+샘플이 준비되기 전에 SDK의 공유 최신 포인터가 갱신될 수 있습니다.
+성공한 **Sample SWU images** 작업의 커밋을 선택하세요. 아래의 `<commit>`을
+해당 커밋의 전체 SHA로 바꾸고 원하는 브랜치 또는 태그를 선택합니다.
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop --download-only --install-dir neat-minimal
+sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
 ```
 
 파일은 동일한 `sdk/<ref>/<commit>/neat-minimal/` 패키지에 게시됩니다.

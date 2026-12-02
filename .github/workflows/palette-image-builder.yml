@@ -4,6 +4,10 @@ on:
   # The SDK workflow calls this for every source commit so sdk/pib is present
   # at the same commit selected by the SDK's shared latest.tag pointer.
   workflow_call:
+    outputs:
+      image_resource:
+        description: Immutable unit-tested multi-platform PIB container reference.
+        value: ${{ jobs.publish.outputs.image_resource }}
   workflow_dispatch:
 
 permissions:
@@ -18,7 +22,7 @@ jobs:
     # Same-repository PRs use the push run; only forks need a separate PR build.
     # A distinct fork check name prevents skipped PR jobs masking push failures.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    name: ${{ github.event_name == 'pull_request' && 'Qualify fork' || 'Qualify' }} ${{ matrix.arch }}
+    name: ${{ github.event_name == 'pull_request' && 'Build and test fork' || 'Build and test' }} ${{ matrix.arch }}
     environment: ${{ vars.VULCAN_ENV || 'production' }}
     runs-on: [self-hosted, linux, "${{ matrix.runner_arch }}", "vulcan-${{ vars.VULCAN_ENV || 'production' }}", ubuntu, default]
     timeout-minutes: 45
@@ -82,18 +86,10 @@ jobs:
             -v "$PWD/palette-image-builder:/source" -w /source \
             palette-image-builder:ci -lc \
             'tests/run-unit-tests.sh'
-      # Missing-handler registration is covered by test_emulation.py above.
-      # Never unregister the shared host's handler: other jobs may be using it.
-      - name: Restore verified Debian downloads
-        id: deb-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/pib-debs
-          key: pib-debs-v2-${{ matrix.arch }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-lookup
-          restore-keys: |
-            pib-debs-v2-${{ matrix.arch }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-
-            pib-debs-v2-${{ matrix.arch }}-
+      # Fork PRs have no published image digest. Keep their image integration
+      # checks local; trusted pushes run them downstream from the published image.
       - name: Build, sign, verify, and inspect the checked-in example SWU
+        if: github.event_name == 'pull_request'
         env:
           PIB_IMAGE: palette-image-builder:ci
           PIB_TEST_OUTPUT: ${{ runner.temp }}/pib-smoke
@@ -102,7 +98,7 @@ jobs:
           set -o pipefail
           palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-smoke.log"
       - name: Build and qualify the minimal Neat SWU
-        if: matrix.arch == 'aarch64'
+        if: github.event_name == 'pull_request' && matrix.arch == 'aarch64'
         env:
           PIB_IMAGE: palette-image-builder:neat-ci
           PIB_EXAMPLE: neat-minimal
@@ -115,16 +111,6 @@ jobs:
             -t "$PIB_IMAGE" palette-image-builder
           set -o pipefail
           palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-neat-smoke.log"
-      - name: Stage the signed SWU and matching public CA
-        if: matrix.arch == 'aarch64'
-        run: |
-          mkdir -p "${RUNNER_TEMP}/pib-swu-package"
-          docker run --rm --entrypoint python3 \
-            -v "${RUNNER_TEMP}/pib-neat-smoke/workspace:/workspace:ro" \
-            -v "$PWD/palette-image-builder/ci:/ci:ro" \
-            -v "${RUNNER_TEMP}/pib-swu-package:/publish" \
-            palette-image-builder:neat-ci /ci/prepare_swu_package.py \
-            --workspace /workspace --output-dir /publish --source-sha "$GITHUB_SHA"
       - name: Discard generated signing identities
         if: always()
         run: |
@@ -133,53 +119,8 @@ jobs:
               --owner "$PIB_SMOKE_OWNER" \
               "${RUNNER_TEMP}/pib-smoke" "${RUNNER_TEMP}/pib-neat-smoke"
           fi
-      - name: Upload the public SWU publication package
-        if: matrix.arch == 'aarch64' && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
-        with:
-          name: sdk-neat-minimal
-          path: ${{ runner.temp }}/pib-swu-package/
-          if-no-files-found: error
-          retention-days: 7
-      - name: Identify qualified package-cache contents
-        id: deb-cache-content
-        env:
-          CACHE_DIR: ${{ runner.temp }}/pib-debs
-        run: |
-          python3 - <<'PYTHON'
-          import hashlib
-          import os
-          from pathlib import Path
-          cache = Path(os.environ['CACHE_DIR'])
-          digest = hashlib.sha256()
-          for path in sorted(cache.glob('*.deb')):
-              digest.update(path.name.encode())
-              with path.open('rb') as stream:
-                  digest.update(hashlib.file_digest(stream, 'sha256').digest())
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'digest={digest.hexdigest()}\n')
-          PYTHON
-      - name: Save qualified package-cache contents
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/pib-debs
-          key: pib-debs-v2-${{ matrix.arch }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-${{ steps.deb-cache-content.outputs.digest }}
-      - name: Report authenticated package-cache use
-        if: always()
-        env:
-          MMDEBSTRAP_LOG: ${{ runner.temp }}/pib-smoke/workspace/configs/images/mmdebstrap.log
-        run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          log = Path(os.environ['MMDEBSTRAP_LOG'])
-          lines = [line for line in log.read_text().splitlines() if line.startswith('pib: Debian cache ')] if log.exists() else []
-          print('\n'.join(lines) or 'No package-cache report was produced.')
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
-              output.write('\n### Verified Debian download cache\n\n```text\n' + '\n'.join(lines) + '\n```\n')
-          PY
       - name: Upload qualification logs and metadata
-        if: always()
+        if: always() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: pib-qualification-${{ matrix.arch }}
@@ -199,7 +140,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push qualified architecture image
+      - name: Push unit-tested architecture image
         if: github.event_name != 'pull_request'
         env:
           IMAGE: ${{ steps.image.outputs.repository }}
@@ -237,12 +178,12 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install metadata tooling
-        run: python -m pip install -r palette-image-builder/deps/install-requirements.txt
+        run: python -m pip install -r palette-image-builder/deps/install-requirements.txt PyYAML==6.0.2
       - name: Test portable installer and sdk/pib resolution
         run: python -m unittest discover -s palette-image-builder/package-tests -p "test_*.py"
 
   publish:
-    name: Publish qualified multi-platform image
+    name: Publish unit-tested multi-platform image
     if: github.event_name != 'pull_request'
     needs: [build, package-tests]
     runs-on: ubuntu-24.04
@@ -267,7 +208,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Stage and promote tested digests
+      - name: Stage and promote unit-tested digests
         id: promote
         env:
           IMAGE: ${{ steps.image.outputs.repository }}
@@ -295,8 +236,8 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "image_resource=ghcr:${IMAGE#ghcr.io/}@${digest}" >> "$GITHUB_OUTPUT"
           {
-            echo "### Qualified Palette Image Builder images"
-            echo "Native x86_64 and ARM64 custom-SWU tests passed."
+            echo "### Unit-tested Palette Image Builder images"
+            echo "Native unit tests and portable installer tests passed; SWUs qualify downstream."
             # shellcheck disable=SC2016
             printf '\n```text\n%s\n%s\n```\n' "$STAGED" "$PROMOTION_TAGS"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -312,7 +253,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r palette-image-builder/deps/install-requirements.txt
-      - name: Prepare installer bound to the qualified multi-platform digest
+      - name: Prepare installer bound to the unit-tested multi-platform digest
         env:
           IMAGE_RESOURCE: ${{ needs.publish.outputs.image_resource }}
         run: |
@@ -396,20 +337,3 @@ jobs:
           cd "$RUNNER_TEMP/pib-installed-project"
           "$HOME/.local/bin/pib" init project --example custom-image
           cmp "$GITHUB_WORKSPACE/palette-image-builder/examples/custom-image/image.yaml" project/image.yaml
-
-  publish-swu-package:
-    name: Publish signed SWU and matching CA to Vulcan
-    if: github.event_name != 'pull_request'
-    needs: [build, publish-install-package]
-    permissions:
-      contents: read
-      actions: write
-      id-token: write
-    uses: sima-neat/.github/.github/workflows/vulcan-publish-artifacts.yml@main
-    with:
-      aws_region: us-west-2
-      environment_name: ${{ vars.VULCAN_ENV || 'production' }}
-      artifact_pattern: sdk-neat-minimal
-      artifact_folder: neat-minimal
-      artifact_glob: "**/*"
-      min_artifact_count: 8

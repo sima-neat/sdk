@@ -139,10 +139,13 @@ its matching `ca.crt`, image manifest, CycloneDX SBOM, recipe/version lock,
 checksums, and download metadata. Private signing keys and temporary leaf-certificate files
 are discarded, including on failure. No persistent signing secrets are needed.
 
-Download the resource set using the package metadata (select the intended ref):
+Sample SWUs are built after the PIB container is published. SDK publication does
+not wait for them, so the shared SDK latest pointer can advance before the sample
+is ready. Select the commit from a successful **Sample SWU images** job. Replace
+`<commit>` below with that full commit SHA (and select the intended ref):
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop --download-only --install-dir neat-minimal
+sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
 ```
 
 The files are published under the same `sdk/<ref>/<commit>/neat-minimal/` package.

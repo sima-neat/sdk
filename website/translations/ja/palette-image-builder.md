@@ -115,10 +115,13 @@ Sentinel、システムの pip が含まれ、コンソールと SSH には `sim
 署名用の秘密鍵と一時的な署名者証明書ファイルは、失敗時も削除します。
 永続的な署名シークレットを管理する必要はありません。
 
-目的のブランチまたはタグを選び、パッケージのメタデータからリソースをダウンロードします。
+サンプル SWU は PIB コンテナの公開後にビルドします。SDK の公開は完了を待たないため、
+サンプルの準備ができる前に SDK 共通の最新ポインターが進むことがあります。
+成功した **Sample SWU images** ジョブのコミットを選んでください。
+以下の `<commit>` をその完全なコミット SHA に置き換え、目的のブランチまたはタグを選びます。
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop --download-only --install-dir neat-minimal
+sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
 ```
 
 ファイルは同じ `sdk/<ref>/<commit>/neat-minimal/` パッケージ内に公開されます。
