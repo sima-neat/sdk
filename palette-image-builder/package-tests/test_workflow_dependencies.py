@@ -48,7 +48,11 @@ class WorkflowDependencies(unittest.TestCase):
         jobs = workflow('pib-swu.yml')['jobs']
         qualify = jobs['qualify']
         self.assertNotIn('strategy', qualify)
-        self.assertEqual(qualify['runs-on'], 'ubuntu-24.04-arm')
+        self.assertEqual(qualify['runs-on'], [
+            'self-hosted', 'linux', 'arm64',
+            "vulcan-${{ vars.VULCAN_ENV || 'production' }}", 'ubuntu', 'default',
+        ])
+        self.assertEqual(qualify['environment'], "${{ vars.VULCAN_ENV || 'production' }}")
         self.assertEqual(qualify['env']['PIB_EXAMPLE'], 'neat-minimal')
         self.assertEqual(jobs['publish-swu-package']['needs'], 'qualify')
         pull = next(s for s in jobs['qualify']['steps'] if s.get('name') == 'Pull the exact published PIB container')
