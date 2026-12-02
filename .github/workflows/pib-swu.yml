@@ -24,7 +24,8 @@ concurrency:
 jobs:
   qualify:
     name: Qualify neat-minimal on aarch64
-    runs-on: ubuntu-24.04-arm
+    environment: ${{ vars.VULCAN_ENV || 'production' }}
+    runs-on: [self-hosted, linux, arm64, "vulcan-${{ vars.VULCAN_ENV || 'production' }}", ubuntu, default]
     timeout-minutes: 120
     permissions:
       contents: read
