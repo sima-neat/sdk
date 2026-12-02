@@ -70,13 +70,19 @@ docker run --rm --network none --entrypoint bash \
 palette-image-builder/tests/smoke.sh
 ```
 
-The smoke test requires an unused output directory (`test-output/` by default;
-`PIB_TEST_OUTPUT` overrides it). It copies the checked-in sample via `pib init --example custom-image`, checks
+The smoke test requires an output directory that does not exist yet (`test-output/`
+by default; `PIB_TEST_OUTPUT` overrides it). It claims that directory atomically
+before enabling cleanup. Cleanup, including the Actions fallback, requires its
+ownership marker to match the current run. Existing or unclaimed output is left
+untouched. It copies the checked-in sample via `pib init --example custom-image`, checks
 that the installed spec matches the source, generates a local CA, packages/signs
 the sample application, and builds/signs/verifies the image; and reads the
 signed SWU's rootfs to prove all customizations and the CA reached the payload.
-It does not contact a board. Private test keys and SWU binaries are not uploaded
-by CI; qualification logs, SBOM, checksums, and manifests are retained.
+It does not contact a board. Private signing material is removed on success or failure. On the ARM64 job,
+CI also builds the pinned `neat-minimal` example with system PyNeat and pip,
+verifies its runtime and SSH login, and publishes its signed SWU and matching
+public CA under `sdk/neat-minimal` on Vulcan. Qualification logs, SBOMs,
+checksums, and manifests are retained.
 
 ## Building the kernel: `pib package`
 

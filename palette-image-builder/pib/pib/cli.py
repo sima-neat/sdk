@@ -1479,7 +1479,7 @@ def parser():
     s.add_argument("dir", nargs="?", default=".")
     s.add_argument("--target", default="modalix")
     selection = s.add_mutually_exclusive_group()
-    selection.add_argument("--example", choices=["custom-image"], help="copy a runnable sample spec, package, overlay and hook")
+    selection.add_argument("--example", choices=["custom-image", "neat-minimal"], help="copy a runnable sample spec, package, overlay and hook")
     selection.add_argument("--flavor", default="palette",
                    choices=["minimal", "palette", "securepalette"])
     s.add_argument("--release")

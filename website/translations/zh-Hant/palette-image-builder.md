@@ -99,3 +99,34 @@ pib verify
 
 - [範例映像](palette-image-builder-example.md)：逐步建置內附的應用程式套件、設定與服務。
 - [Palette Image Builder 參考](palette-image-builder-reference.md)：命令、自訂規則、簽署、疑難排解與板卡操作。
+
+## 下載 CI 範例映像檔
+
+CI 會將精簡版 Modalix 映像檔發佈至 `sdk/neat-minimal`，與 `sdk/pib`
+安裝程式套件並列。Neat 範例的建置配方說明位於
+[examples/neat-minimal](../palette-image-builder/examples/neat-minimal/README.md)。
+此映像檔包含 Neat/PyNeat 0.6.2、sima-cli 2.1.23、固定版本的 Sentinel
+及系統 pip。主控台與 SSH 可使用 `sima / edgeai` 登入；root 密碼維持鎖定。
+
+每次建置都會產生新的簽署金鑰與憑證。CI 僅發佈已簽署的 SWU、與該建置
+相符的 `ca.crt`、映像檔資訊清單、CycloneDX SBOM、建置配方與版本鎖定資訊、
+檢查碼及下載中繼資料。即使建置失敗，也會刪除簽署私密金鑰與暫存的
+簽署者憑證檔案，不需要持續保管簽署機密。
+
+選擇所需的分支或標籤，透過套件中繼資料下載整組資源：
+
+```bash
+sima-cli neat install sdk/neat-minimal@develop --download-only --install-dir neat-minimal
+```
+
+所有檔案會發佈在同一個 `sdk/<ref>/<commit>/neat-minimal/` 套件下。
+請使用已發佈的資源檢查碼驗證下載的檔案。接著，在可透過 SSH 連線至相容
+開發板的情況下，執行：
+
+```bash
+sima-cli update --ip <device-ip> <downloaded-image>.swu --signing-cert ca.crt
+```
+
+每次 CI 建置的 CA 都不同，因此開發板原先信任的 CA 不會自動信任下一次建置。
+手動更新此開發用映像檔時，所選的成品發佈管道是信任依據。
+下載中繼資料不會自動將映像檔燒錄至開發板。
