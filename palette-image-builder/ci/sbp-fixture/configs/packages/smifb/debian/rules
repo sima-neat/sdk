@@ -1,0 +1,18 @@
+#!/usr/bin/make -f
+
+# The smifb stand-in: one object compiled with sbp's cross compiler and flags (CC, CFLAGS)
+# against the kernel headers sbp put in the sysroot (KERNELDIR, from smifb.yaml's env_extra).
+KERNELDIR ?= /usr/src/linux-headers-6.18.3-modalix
+EXTRA = debian/smifb-modalix/lib/modules/6.18.3-modalix/extra
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(CC) $(CFLAGS) -I$(KERNELDIR)/include -c marker.c -o pib-fixture.o
+
+override_dh_auto_install:
+	install -D -m 0644 pib-fixture.o $(EXTRA)/pib-fixture.o
+
+# An object to read back, not a program: nothing to strip, compress or resolve.
+override_dh_strip override_dh_dwz override_dh_shlibdeps:

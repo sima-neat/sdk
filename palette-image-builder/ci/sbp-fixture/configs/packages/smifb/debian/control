@@ -1,0 +1,13 @@
+Source: smifb-modalix
+Section: kernel
+Priority: optional
+Maintainer: pib package CI <pib-package@localhost>
+Build-Depends:
+ debhelper-compat (= 13),
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: smifb-modalix
+Architecture: arm64
+Description: smifb stand-in for CI's real-sbp build of pib package
+ One object, compiled against the kernel headers in sbp's repo.

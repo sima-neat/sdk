@@ -1,0 +1,40 @@
+---
+# CI's real-sbp build of pib package (ci/check-sbp-build.py): SiMa.ai's kernel recipe shape
+# (simaai.makefile, bindeb-pkg, populate_build.sh, debfiles) around a stand-in source that
+# builds in seconds (ci/sbp-fixture/src/linux, made PIB_KERNEL_SRC). pib package rewrites url
+# and branch, as in SiMa.ai's recipe, and adds the commit-id it builds. populate_build.sh is the
+# image's own.
+name: "Kernel stand-in for ${platform}"
+module: simaai.makefile
+options:
+  name: linux-${platform}
+  codename: ${include:simaai-palette/codename}
+  url: https://github.com/SiMa-ai/simaai-linux.git
+  branch: master
+  # The real recipe's host tools, which the image carries: sbp checks them as for the kernel,
+  # and, given bdeps, reads no debian/control from the url (sbp's pacman.py).
+  bdeps:
+  - bison
+  - flex
+  - quilt
+  - zlib1g-dev
+  - bzip2
+  - bc
+  - rsync
+  - kmod
+  - cpio
+  - libssl-dev
+  - libdw-dev
+  - libelf-dev
+  - openssl
+  - u-boot-tools
+  - device-tree-compiler
+  extra_makeflags: KERNELRELEASE=6.18.3-${platform}
+  targets:
+  - bindeb-pkg
+  debfiles:
+  - linux-headers
+  - linux-image
+  - linux-libc-dev
+  build_prepend:
+  - sh kernel/populate_build.sh $B/.version ${oc.env:BUILD, 1}
