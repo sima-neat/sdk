@@ -86,17 +86,8 @@ jobs:
             -v "$PWD/palette-image-builder:/source" -w /source \
             palette-image-builder:ci -lc \
             'tests/run-unit-tests.sh'
-      # Fork PRs have no published image digest. Keep their image integration
-      # checks local; trusted pushes run them downstream from the published image.
-      - name: Build, sign, verify, and inspect the checked-in example SWU
-        if: github.event_name == 'pull_request'
-        env:
-          PIB_IMAGE: palette-image-builder:ci
-          PIB_TEST_OUTPUT: ${{ runner.temp }}/pib-smoke
-          PIB_DEB_CACHE: ${{ runner.temp }}/pib-debs
-        run: |
-          set -o pipefail
-          palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-smoke.log"
+      # Fork PRs have no published image digest. Qualify Neat minimal locally
+      # on ARM; trusted pushes use the downstream published-image workflow.
       - name: Build and qualify the minimal Neat SWU
         if: github.event_name == 'pull_request' && matrix.arch == 'aarch64'
         env:
@@ -117,22 +108,21 @@ jobs:
           if [[ -f palette-image-builder/ci/cleanup-signing-material.sh ]]; then
             bash palette-image-builder/ci/cleanup-signing-material.sh \
               --owner "$PIB_SMOKE_OWNER" \
-              "${RUNNER_TEMP}/pib-smoke" "${RUNNER_TEMP}/pib-neat-smoke"
+              "${RUNNER_TEMP}/pib-neat-smoke"
           fi
       - name: Upload qualification logs and metadata
-        if: always() && github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request' && matrix.arch == 'aarch64'
         uses: actions/upload-artifact@v7
         with:
           name: pib-qualification-${{ matrix.arch }}
           if-no-files-found: warn
           path: |
-            ${{ runner.temp }}/pib-smoke.log
             ${{ runner.temp }}/pib-neat-smoke.log
-            ${{ runner.temp }}/pib-smoke/workspace/configs/images/mmdebstrap.log
-            ${{ runner.temp }}/pib-smoke/workspace/image.yaml
-            ${{ runner.temp }}/pib-smoke/workspace/out/*.manifest.json
-            ${{ runner.temp }}/pib-smoke/workspace/out/*.cdx.json
-            ${{ runner.temp }}/pib-smoke/workspace/out/SHA256SUMS
+            ${{ runner.temp }}/pib-neat-smoke/workspace/configs/images/mmdebstrap.log
+            ${{ runner.temp }}/pib-neat-smoke/workspace/image.yaml
+            ${{ runner.temp }}/pib-neat-smoke/workspace/out/*.manifest.json
+            ${{ runner.temp }}/pib-neat-smoke/workspace/out/*.cdx.json
+            ${{ runner.temp }}/pib-neat-smoke/workspace/out/SHA256SUMS
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v4

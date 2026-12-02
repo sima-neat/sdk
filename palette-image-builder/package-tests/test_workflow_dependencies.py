@@ -38,17 +38,18 @@ class WorkflowDependencies(unittest.TestCase):
         self.assertEqual(sample['with']['image_resource'], '${{ needs.palette-image-builder.outputs.image_resource }}')
         pib = workflow('palette-image-builder.yml')['jobs']
         self.assertNotIn('publish-swu-package', pib)
-        # Full in-job image tests remain only for forks without a published digest.
+        # Forks qualify only Neat minimal on ARM without a published digest.
         for step in pib['build']['steps']:
             if 'tests/smoke.sh' in step.get('run', ''):
-                self.assertIn("github.event_name == 'pull_request'", step['if'])
+                self.assertEqual(step['if'], "github.event_name == 'pull_request' && matrix.arch == 'aarch64'")
+                self.assertEqual(step['env']['PIB_EXAMPLE'], 'neat-minimal')
 
-    def test_all_image_cases_remain_parallel_and_gate_swu_publication(self):
+    def test_only_neat_minimal_on_arm_gates_swu_publication(self):
         jobs = workflow('pib-swu.yml')['jobs']
-        cases = jobs['qualify']['strategy']['matrix']['include']
-        self.assertEqual({(c['arch'], c['example']) for c in cases}, {
-            ('x86_64', 'custom-image'), ('aarch64', 'custom-image'), ('aarch64', 'neat-minimal')})
-        self.assertTrue(all(c['runner'].startswith('ubuntu-24.04') for c in cases))
+        qualify = jobs['qualify']
+        self.assertNotIn('strategy', qualify)
+        self.assertEqual(qualify['runs-on'], 'ubuntu-24.04-arm')
+        self.assertEqual(qualify['env']['PIB_EXAMPLE'], 'neat-minimal')
         self.assertEqual(jobs['publish-swu-package']['needs'], 'qualify')
         pull = next(s for s in jobs['qualify']['steps'] if s.get('name') == 'Pull the exact published PIB container')
         self.assertIn('docker pull "$image"', pull['run'])

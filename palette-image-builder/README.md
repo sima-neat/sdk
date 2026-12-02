@@ -85,12 +85,13 @@ suite. Portable installer tests run on Linux, macOS and Windows. The publish job
 combines the tested architecture digests into a multi-platform image.
 
 After PIB publication and installer verification, the SDK workflow calls
-`.github/workflows/pib-swu.yml` with the immutable container digest. Three
-independent GitHub-hosted jobs build and qualify `custom-image` on x86 and ARM,
-and `neat-minimal` on ARM. They pull the published container and verify that its
-revision matches the source commit; the Neat job adds only the example's platform
-configuration. SWU generation does not rebuild the PIB engine. All three signed
-payload checks must pass before the Neat SWU package is published to Vulcan.
+`.github/workflows/pib-swu.yml` with the immutable container digest. A single
+GitHub-hosted ARM64 job builds and qualifies `neat-minimal`. It pulls the published
+container and verifies that its revision matches the source commit, then adds only
+the example's platform configuration. SWU generation does not rebuild the PIB
+engine. Signed payload, pinned versions, credentials, and SSH checks must pass
+before the Neat SWU package is published to Vulcan. CI does not build the generic
+`custom-image` SWU or run a full SWU build under x86-to-ARM emulation.
 
 SDK publication waits for the PIB installer, but does not wait for sample SWUs.
 The shared SDK `latest.tag` may therefore advance before the sample package is
@@ -99,8 +100,9 @@ images** job, as described in the [download guide](../docs/palette-image-builder
 A failed sample build fails its workflow check without blocking SDK availability.
 The overall Actions run still includes the sample jobs.
 
-Pull requests from forks keep full SWU qualification in the local container jobs,
-without logging in or publishing. Same-repository PRs use their push-run results
+Pull requests from forks qualify the Neat minimal SWU in the local ARM container
+job, without logging in or publishing. Both architectures still build the PIB
+container and run its regression suite. Same-repository PRs use their push-run results
 and skip duplicate builds.
 
 Publication follows the main SDK scheme:

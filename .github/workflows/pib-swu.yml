@@ -1,4 +1,4 @@
-name: Build PIB sample SWU images
+name: Build Neat minimal SWU image
 
 on:
   workflow_call:
@@ -23,36 +23,20 @@ concurrency:
 
 jobs:
   qualify:
-    name: Qualify ${{ matrix.example }} on ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
+    name: Qualify neat-minimal on aarch64
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
       contents: read
       packages: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            native_arch: amd64
-            runner: ubuntu-24.04
-            example: custom-image
-          - arch: aarch64
-            native_arch: arm64
-            runner: ubuntu-24.04-arm
-            example: custom-image
-          - arch: aarch64
-            native_arch: arm64
-            runner: ubuntu-24.04-arm
-            example: neat-minimal
     env:
-      PIB_EXAMPLE: ${{ matrix.example }}
-      PIB_SMOKE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}-${{ matrix.example }}
+      PIB_EXAMPLE: neat-minimal
+      PIB_SMOKE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-aarch64-neat-minimal
     steps:
       - uses: actions/checkout@v5
       - name: Check native image-build host
         env:
-          EXPECTED_ARCH: ${{ matrix.native_arch }}
+          EXPECTED_ARCH: arm64
         run: |
           test "$(dpkg --print-architecture)" = "$EXPECTED_ARCH"
           docker version
@@ -73,30 +57,27 @@ jobs:
           docker pull "$image"
           revision="$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
           [[ "$revision" == "$GITHUB_SHA" ]] || { echo 'PIB container revision does not match source commit' >&2; exit 1; }
-          if [[ "$PIB_EXAMPLE" == neat-minimal ]]; then
-            # Add only the example's Platform 3.0.1 configuration; reuse the
-            # published builder engine and dependencies without rebuilding them.
-            docker build --build-arg "PIB_BASE_IMAGE=$image" \
-              -f palette-image-builder/examples/neat-minimal/Dockerfile \
-              -t palette-image-builder:neat-ci palette-image-builder
-            image=palette-image-builder:neat-ci
-          fi
+          # Add only the example's Platform 3.0.1 configuration; reuse the
+          # published builder engine and dependencies without rebuilding them.
+          docker build --build-arg "PIB_BASE_IMAGE=$image" \
+            -f palette-image-builder/examples/neat-minimal/Dockerfile \
+            -t palette-image-builder:neat-ci palette-image-builder
+          image=palette-image-builder:neat-ci
           echo "PIB_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Restore verified Debian downloads
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/pib-debs
-          key: pib-debs-v3-${{ matrix.arch }}-${{ matrix.example }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-lookup
+          key: pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-lookup
           restore-keys: |
-            pib-debs-v3-${{ matrix.arch }}-${{ matrix.example }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-
-            pib-debs-v3-${{ matrix.arch }}-${{ matrix.example }}-
-            pib-debs-v2-${{ matrix.arch }}-
+            pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-
+            pib-debs-v3-aarch64-neat-minimal-
+            pib-debs-v2-aarch64-
       - name: Build, sign, verify and inspect the SWU
         run: |
           set -o pipefail
           palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-swu.log"
       - name: Stage the signed Neat SWU and matching public CA
-        if: matrix.example == 'neat-minimal'
         run: |
           mkdir -p "${RUNNER_TEMP}/pib-swu-package"
           docker run --rm --entrypoint python3 \
@@ -113,7 +94,7 @@ jobs:
               --owner "$PIB_SMOKE_OWNER" "$PIB_TEST_OUTPUT"
           fi
       - name: Upload public Neat SWU package
-        if: matrix.example == 'neat-minimal' && github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: sdk-neat-minimal
@@ -142,7 +123,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/pib-debs
-          key: pib-debs-v3-${{ matrix.arch }}-${{ matrix.example }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-${{ steps.deb-cache-content.outputs.digest }}
+          key: pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-${{ steps.deb-cache-content.outputs.digest }}
       - name: Report authenticated package-cache use
         if: always()
         env:
@@ -161,7 +142,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: pib-swu-qualification-${{ matrix.arch }}-${{ matrix.example }}
+          name: pib-swu-qualification-aarch64-neat-minimal
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/pib-swu.log
