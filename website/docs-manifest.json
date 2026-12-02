@@ -21,14 +21,24 @@
       "position": 2
     },
     {
+      "source": "palette-image-builder-kernel.md",
+      "id": "pib-kernel",
+      "position": 3
+    },
+    {
       "source": "palette-image-builder-example.md",
       "id": "pib-example",
-      "position": 3
+      "position": 4
+    },
+    {
+      "source": "palette-image-builder-neat-minimal.md",
+      "id": "neat-minimal",
+      "position": 5
     },
     {
       "source": "palette-image-builder-reference.md",
       "id": "pib-reference",
-      "position": 4
+      "position": 6
     }
   ],
   "assets": [

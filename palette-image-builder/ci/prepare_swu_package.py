@@ -33,7 +33,8 @@ def prepare(workspace, output, source_sha):
         raise ValueError('image manifest does not match the recipe')
     # Explicit allowlist: never recursively copy out/, keys/, or the workspace.
     inputs = [swu, swu.with_suffix('.manifest.json'), swu.with_suffix('.cdx.json'),
-              workspace / 'keys/ca.crt', workspace / 'image.yaml', workspace / 'versions.json']
+              workspace / 'keys/ca.crt', workspace / 'image.yaml', workspace / 'versions.json',
+              workspace / 'overlay/usr/share/pib-example/kernel-source.json']
     for path in inputs:
         if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(workspace):
             raise ValueError(f'expected a regular public artifact: {path.name}')
@@ -59,17 +60,18 @@ def prepare(workspace, output, source_sha):
     payloads.append(output / 'SHA256SUMS')
     metadata = {
         'name': 'neat-minimal', 'version': str(spec['version']), 'release': source_sha,
-        'description': 'Minimal Modalix eLxr image with Neat, system PyNeat/pip, sima-cli and Sentinel',
+        'description': 'Minimal Modalix eLxr image with Neat, PyNeat/pip, sima-cli, Sentinel and a custom WireGuard kernel',
         'platforms': [{'type': 'board', 'compatible_with': [spec['target']], 'version': str(spec['release'])}],
         'resources': [p.name for p in payloads],
         'resources-checksum': {p.name: checksum(p) for p in payloads},
         'selectable-resources': [],
         'size': {'download': f'{sum(p.stat().st_size for p in payloads) / 2**20:.1f}MB', 'install': '3GB'},
         'installation': {'script': '', 'post-message':
-            f'Download {swu.name} and ca.crt from this same build.\n'
-            f'Install manually: sima-cli update --ip <device-ip> {swu.name} --signing-cert ca.crt\n'
+            f'On the DevKit, download {swu.name} and ca.crt from this same build.\n'
+            f'On the DevKit: sudo sima-cli update {swu.name} --signing-cert ca.crt --reboot\n'
             'Development image login: sima / edgeai; root is password-locked.\n'
-            'The CA is unique to this build. SSH access is required for this update command.\n'},
+            'Run locally on a compatible DevKit; this update flow does not require SSH.\n'
+            'The CA is unique to this development build; production update trust must be provisioned independently.\n'},
     }
     (output / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
     return metadata

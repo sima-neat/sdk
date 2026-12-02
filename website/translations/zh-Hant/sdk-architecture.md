@@ -1,8 +1,10 @@
 # Palette SDK 系統堆疊
 
-Palette SDK 提供 Modalix 軟體開發工具。Palette Image Builder（PIB）將軟體組合成自訂 eLxr 作業系統映像。兩者是獨立容器：Palette SDK 工具鏈用於準備目標軟體，PIB 用於組合裝置映像。本指南供處理映像封裝與底層軟體堆疊的系統工程師使用。應用程式 API 與開發流程請前往 [developer.sima.ai/software](https://developer.sima.ai/software)。
+Palette SDK (software development kit) 提供 Modalix 軟體開發工具。Palette Image Builder（PIB (Palette Image Builder)）將軟體組合成自訂 eLxr 作業系統映像。兩者是獨立容器：Palette SDK 工具鏈用於準備目標軟體，PIB 用於組合裝置映像。本指南供處理映像封裝與底層軟體堆疊的系統工程師使用。應用程式 API 與開發流程請前往 [developer.sima.ai/software](https://developer.sima.ai/software)。
 
 SDK 設定也會依相容性目錄安裝版本相容的 **Model Compiler 擴充功能**；若不需要，可略過。擴充功能負責編譯模型產物，SDK 工具鏈負責建置使用模型的應用程式，PIB 再將可部署軟體打包為系統映像。
+
+PIB 也提供**選用的自訂核心建置**步驟。`pib package` 使用內附的 ARM64 編譯器、`make` 和 Debian 封裝工具，將核心原始碼與設定建置成 `.deb` 套件。將套件放入 `custom-debs/`、簽署後，再納入映像組裝。這個步驟不需要 SDK 容器；若不需修改，請使用標準核心。詳細步驟請見[建置核心套件](palette-image-builder-kernel.md)。
 
 [![Palette SDK 系統堆疊：開發工具與 Model Compiler 擴充功能產生軟體，再由獨立的 PIB 建立 Modalix DevKit 映像。](../images/palette-sdk-system-stack.svg#gh-light-mode-only)](../images/palette-sdk-system-stack.svg)
 
@@ -15,7 +17,7 @@ SDK 設定也會依相容性目錄安裝版本相容的 **Model Compiler 擴充�
 | sima-cli | 您的電腦 | 安裝套件並啟動或設定開發環境 |
 | Palette SDK 容器 | 電腦上的 Docker | 以 ARM64 sysroot 進行交叉編譯並提供開發工具 |
 | Model Compiler 擴充功能 | 於 SDK 設定期間安裝的開發環境 | 編譯供 Modalix 加速使用的模型 |
-| PIB 容器 | 電腦上的 Docker | 依映像規格建立根檔案系統、套件、磁碟映像與已簽署 SWU |
+| PIB 容器 | 電腦上的 Docker | 依映像規格建立根檔案系統、套件、磁碟映像與已簽署 SWU (software update package) |
 | Modalix DevKit | 目標裝置 | 執行 ARM64 應用程式與已安裝的 eLxr 映像 |
 
 SDK 與 PIB 均有原生 x86 與 ARM64 容器。Docker 會選取適合主機的版本。目標應用程式與裝置映像仍是 ARM64。在 x86 主機組合映像時，PIB 會自動使用 ARM64 模擬。
@@ -54,10 +56,11 @@ PIB 將套件、映像規格、設定覆蓋檔案、掛鉤與簽署身分作為�
 
 容器的平台版本決定相容的映像輸入。PIB 會拒絕不同平台版本的專案。映像版本增加數字建置編號，例如 `3.0.0.1`，並用於更新原則。
 
-每個版本均應保留建置資訊清單、SBOM、校驗碼與簽署身分，用以識別出貨內容，並讓後續更新維持在相同受信任 CA 下。發佈的建置容器不內含簽署金鑰。
+每個版本均應保留建置資訊清單、SBOM (software bill of materials)、校驗碼與簽署身分，用以識別出貨內容，並讓後續更新維持在相同受信任 CA (certificate authority) 下。發佈的建置容器不內含簽署金鑰。
 
 ## 選擇下一步
 
 - 建立第一個映像，請參閱 [自訂映像工作流程](palette-image-builder.md)。
+- 如需自訂核心，請參閱[建置核心套件](palette-image-builder-kernel.md)。
 - 建置可執行的應用程式範例，請參閱[範例教學](palette-image-builder-example.md)。
 - 自訂核心、外部簽署與開發板更新，請參閱 [PIB 參考](palette-image-builder-reference.md)。

@@ -25,7 +25,7 @@ jobs:
   qualify:
     name: Qualify neat-minimal on aarch64
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: read
@@ -167,4 +167,4 @@ jobs:
       artifact_pattern: sdk-neat-minimal
       artifact_folder: neat-minimal
       artifact_glob: "**/*"
-      min_artifact_count: 8
+      min_artifact_count: 9

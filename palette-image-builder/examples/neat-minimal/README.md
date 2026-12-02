@@ -1,91 +1,151 @@
-# Minimal Neat image example
+# Neat Minimal
 
-CI publishes this example and its public trust material as `sdk/neat-minimal`.
-System `pip` is included through Debian's `python3-pip` package.
+Neat Minimal is both a compact image-customization example and a usable starting
+point for working with the Neat Library on Modalix. It includes the Neat C++
+runtime, system-Python PyNeat, sima-cli, monitoring, and a custom kernel with
+WireGuard enabled as a module. Compile C++ applications with Palette SDK; this
+image runs the resulting applications and does not include the full SDK or a
+desktop stack, tutorials, or models.
 
-A minimal eLxr/Modalix image with software installed before first boot:
-
-| Component | Pinned version |
+| Component | Pinned version or configuration |
 | --- | --- |
-| Platform | 3.0.1 (public agate release repository) |
+| Platform | 3.0.1, public agate release repository |
 | Neat runtime and Python bindings | 0.6.2, release build `b1f9556caec1` |
 | sima-cli | 2.1.23 |
 | Sentinel | 0.2.0+45ae251879d6 |
+| Custom Modalix kernel | `kernel.json` pins the upstream commit; `CONFIG_WIREGUARD=m` |
+| WireGuard userspace | `wireguard-tools` from the authenticated release repositories |
 
-`versions.json` records immutable artifact URLs and SHA-256 checksums, including
-all downloaded Python wheels. System NumPy is resolved through Debian APT and
-recorded in the output package manifest. `image.yaml` selects the minimal flavor and exact Debian
-package versions. The Neat runtime pulls its required platform libraries;
-this is not a desktop/Palette image. Neat development tools, tutorials, models,
-and the SDK container are not included. The kernels development package is a
-required dependency of the released runner/scheduler packages.
+`versions.json` records immutable runtime artifact URLs and SHA-256 checksums,
+including Python wheels. APT-resolved package versions, including NumPy and
+wireguard-tools, are recorded in the output manifest. Neat requires Platform
+3.0.1; the example Dockerfile selects that platform for both image assembly and
+kernel package builds. It uses the same public agate repository and board
+configuration without bypassing Neat's platform check.
 
-Neat 0.6.2 declares Platform 3.0.1 compatibility. The example Dockerfile derives
-a local builder targeting that platform from the PIB engine container. It uses
-the same public agate repository and board configuration; it does not bypass
-Neat's platform check or require a different pasha engine version.
+## 1. Prepare the builder and project
 
-From the SDK repository, with the [PIB launcher](../../../docs/palette-image-builder.md)
-installed and a suitable PIB base image available:
+Install [PIB](../../../docs/palette-image-builder.md). From the SDK repository,
+select a qualified PIB engine; use its digest instead of a moving tag when
+retaining an exact toolchain:
 
 ```bash
-# Choose the PIB engine image to extend. A locally built image also works.
 export PIB_BASE_IMAGE=ghcr.io/sima-neat/palette-image-builder-develop:latest
 docker build --build-arg "PIB_BASE_IMAGE=$PIB_BASE_IMAGE" \
   -f palette-image-builder/examples/neat-minimal/Dockerfile \
   -t palette-image-builder:neat-minimal palette-image-builder
 export PIB_IMAGE=palette-image-builder:neat-minimal
-pib init my-example --example neat-minimal
-cd my-example
+pib init my-neat-image --example neat-minimal
+cd my-neat-image
 pib keys init --cn 'My Company Development'
+pib keys fit
 mkdir -p ../secure
 chmod 700 ../secure
 mv keys/ca.key ../secure/
-# Download/check locked inputs and construct the local Debian packages.
-# No hardware service is started by this preparation step.
-docker run --rm --entrypoint python3 -v "$PWD:/workspace" \
+```
+
+Keep the CA private key offline and retain the same CA for later updates to your
+own images. The project is `base: minimal` and does not select a desktop flavor.
+
+## 2. Build the custom kernel
+
+`prepare-kernel.py` creates a complete bare Git repository from the pinned source
+and commits only `CONFIG_WIREGUARD=m` in the Modalix defconfig. Its output commit
+is reproducible. A bare repository avoids case-only filename collisions on
+macOS and can be mounted read-only by the normal PIB launcher.
+
+```bash
+python3 prepare-kernel.py ../neat-kernel.git
+export PIB_KERNEL_SRC="$(cd ../neat-kernel.git && pwd)"
+export PIB_PACKAGE_VOLUME=pib-package-neat-minimal
+pib doctor
+pib package -p linux
+```
+
+The first clone downloads the full repository. Optionally pass
+`--source /path/to/a/complete/kernel/clone` to reuse existing objects; the selected
+commit still comes from `kernel.json`. Existing destinations are refused.
+
+The helper writes `overlay/usr/share/pib-example/kernel-source.json` with the
+upstream and resulting custom commits. Keep it with the image manifest; it is
+also installed into the image and published with CI artifacts. The source keeps
+the release's kernel name, version, FIT packaging, and UAPI. Kconfig selects the
+required crypto dependencies. WireGuard is part of the kernel Debian package;
+no separate module recipe or palette module rebuild is required.
+
+## 3. Prepare Neat packages and assemble the image
+
+```bash
+docker run --rm --entrypoint python3 -v "$PWD:/workspace" -w /workspace \
   "$PIB_IMAGE" /workspace/prepare.py
 pib sign-debs
+pib verify-debs
 pib build --sign
 pib verify
 ```
 
-`prepare.py` verifies Neat's platform manifest and each downloaded artifact,
-builds the sima-cli, system PyNeat, and Sentinel packages, and sets the minimal rootfs
-capacity to 3 GiB per slot (7 GiB initial A/B disk image). The `pib-neat-minimal` Debian package installs `/usr/bin/pib-neat-minimal`.
-At startup, its summary service reports the installed platform, Neat/PyNeat,
-Python/pip, sima-cli, and Sentinel versions. It also prints commands for running
-applications and inspecting board monitoring. It does not start inference.
-The configuration overlay remains available for customization.
+Preparation verifies the Neat platform manifest and all locked artifacts, creates
+the sima-cli, PyNeat, Sentinel, and example packages, and allocates 3 GiB per rootfs
+slot in a 7 GiB A/B disk image. It requires the custom kernel from step 2.
+The image hook checks `CONFIG_WIREGUARD=m` before assembly completes.
 
-The verified PyNeat wheel is packaged as `python3-pyneat` and installed into
-`/usr/lib/python3/dist-packages`, with system NumPy supplied by APT. The
-post-install hook installs sima-cli and its locked wheels offline into
-`/opt/pib-example/venv`, checks both distribution versions, imports `pyneat`
-using `/usr/bin/python3`, and enables Sentinel for first boot. It records the platform version separately
-from the four-part SWU image version. The lock file and Neat manifest ship under
-`/usr/share/pib-example/` for provenance. On the device:
+PyNeat is installed into `/usr/lib/python3/dist-packages` with system NumPy.
+sima-cli and its locked wheels are installed offline into `/opt/pib-example/venv`.
+Sentinel is enabled at boot. The summary service reports installed versions and
+commands for using Neat; it does not start inference or configure a VPN tunnel.
+
+Outputs include the signed `.swu`, compressed disk image, SBOM, package manifest,
+and checksums. Increase `version` in `image.yaml` for subsequent images. CI builds
+this same kernel and image and inspects the signed rootfs and boot payloads.
+
+## 4. Update locally on the DevKit
+
+Download the matching SWU, CA, and checksums on the DevKit through the approved
+artifact channel, or deliver them using your provisioning process. From the local
+console or an authorized on-device update agent, verify the checksums, then run:
+
+```bash
+SWU=/path/to/your-image.swu
+sudo sima-cli update "$SWU" --signing-cert /path/to/ca.crt --dryrun
+sudo sima-cli update "$SWU" --signing-cert /path/to/ca.crt --reboot
+```
+
+The [Neat Minimal topic](../../../docs/palette-image-builder-neat-minimal.md)
+explains the complete on-device flow and development versus production trust.
+An SWU updates a compatible running device; blank or incompatible devices need
+the platform provisioning/recovery procedure.
+
+## 5. Check the runtime and WireGuard
+
+After booting the image on a compatible development board, run locally:
 
 ```bash
 sima-cli --version
 python3 -c 'import pyneat; print(pyneat)'
 python3 -m pip --version
-simaai-sentinel --version
 systemctl status simaai-sentinel
+uname -r
+modinfo wireguard
+sudo modprobe wireguard
+wg --version
+sudo ip link add wg-pib-test type wireguard
+sudo wg show wg-pib-test
+sudo ip link delete wg-pib-test
 ```
 
-Expected outputs include `out/*.swu`, `out/*.img.gz`, an SBOM, a package manifest,
-and checksums. CI derives this example builder, runs the same preparation/build,
-and inspects the signed SWU's actual rootfs for the pinned packages, Python
-metadata, Sentinel binary checksum, service enablement, and trusted CA.
+Use an unused interface name. Module loading and interface creation are separate
+from peer configuration, routing, and end-to-end VPN traffic qualification.
 
-This example uses development signing keys and configures `sima` with the
-password `edgeai` for console and SSH login. The root password stays locked;
-root SSH login is disabled. The password is set by the source-controlled
-post-install hook, and SSH policy is in the example overlay. A normal SWU retains
-the writable overlay, so an existing `/etc/shadow` or SSH configuration there
-can override image defaults. If all login access is lost, use the platform
-recovery/provisioning path; an SSH-based update still requires a working login.
-Artifact generation and container checks do not qualify physical boot, telemetry,
-inference, or update installation. Increment `version` in `image.yaml` for later
-builds to preserve prior outputs and satisfy the update version policy.
+## Production deployment
+
+The example uses development signing keys and the `sima / edgeai` console/SSH
+login; root is password-locked and root SSH is disabled. Existing writable-overlay
+settings can override those defaults. This is not a production security profile.
+For production appliances, disable SSH services and socket activation when remote
+shell access is not required, remove the example password and SSH policy, and
+retain an authorized recovery path. Provision the production update CA
+independently before deployment. A new CA distributed beside each CI sample is a
+development convenience, not an independent production trust root.
+
+Artifact inspection verifies packaging and signatures. It does not qualify
+physical boot, module loading, inference, telemetry, or VPN traffic on a DevKit.

@@ -1,6 +1,6 @@
 # 맞춤형 이미지 워크플로
 
-Palette SDK와 함께 사용하는 Palette Image Builder(PIB)로 소프트웨어와 시스템 설정을 맞춤형 Modalix eLxr 이미지로 만듭니다. 이 페이지는 전체 과정을 설명합니다. 패키지, 서비스, 오버레이를 직접 구성하는 절차는 [예제 이미지](palette-image-builder-example.md)를 참조하세요.
+Palette SDK (software development kit)와 함께 사용하는 Palette Image Builder(PIB)로 소프트웨어와 시스템 설정을 맞춤형 Modalix eLxr 이미지로 만듭니다. 이 페이지는 전체 과정을 설명합니다. 패키지, 서비스, 오버레이를 직접 구성하는 절차는 [예제 이미지](palette-image-builder-example.md)를 참조하세요.
 
 ## PIB 설치
 
@@ -34,7 +34,7 @@ cd my-image
 | `overlay/` | 루트 파일 시스템에 복사할 설정 및 파일 |
 | `hooks/` | 서비스 활성화 등 패키지 설치 후 변경 |
 
-Palette SDK로 애플리케이션을 빌드하고 모델을 컴파일한 다음 대상에 필요한 파일을 패키징하세요. PIB는 패키지를 조합하며 애플리케이션 소스를 컴파일하지 않습니다. 구성 요소의 역할은 [Palette SDK 시스템 스택](sdk-architecture.md)을 참조하세요. 커널은 예외입니다. `pib package`가 SiMa의 공개 소스나 사용자의 소스로 커널을 빌드해 `custom-debs/`에 커널 패키지로 만듭니다. [커널 빌드](palette-image-builder-reference.md#building-the-kernel)를 참조하세요.
+Palette SDK로 애플리케이션을 빌드하고 모델을 컴파일한 다음 대상에 필요한 파일을 패키징하세요. PIB는 패키지를 조합하며 애플리케이션 소스를 컴파일하지 않습니다. 구성 요소의 역할은 [Palette SDK 시스템 스택](sdk-architecture.md)을 참조하세요. 커널은 예외입니다. `pib package`가 SiMa의 공개 소스나 사용자의 소스로 커널을 빌드해 `custom-debs/`에 커널 패키지로 만듭니다. [커널 빌드](palette-image-builder-kernel.md)를 참조하세요.
 
 `image.yaml`에는 `.deb` 파일명 대신 Debian 패키지 이름을 나열합니다. 파일은 오버레이에, 설치 후 변경은 훅에 지정하세요. 패키지, 커널, 훅 규칙은 [사용자 지정 참조](palette-image-builder-reference.md#customization)에 있습니다.
 
@@ -47,11 +47,11 @@ pib keys init --cn 'My Company Development'
 ```
 
 
-설정 후 CA 개인 키를 오프라인으로 보관하세요. 기존 보드를 업데이트할 때 동일한 CA를 유지하고, 출하 이미지에는 조직의 프로덕션 서명 절차를 사용합니다. 외부 키, 인증서 갱신, 빌드와 서명 분리는 [서명 참조](palette-image-builder-reference.md#signing)를 확인하세요.
+설정 후 CA (certificate authority) 개인 키를 오프라인으로 보관하세요. 기존 보드를 업데이트할 때 동일한 CA를 유지하고, 출하 이미지에는 조직의 프로덕션 서명 절차를 사용합니다. 외부 키, 인증서 갱신, 빌드와 서명 분리는 [서명 참조](palette-image-builder-reference.md#signing)를 확인하세요.
 
 ## 4. 보드 로그인 설정
 
-**UART/콘솔 암호 로그인에는 빌드 전에 `PIB_CREDENTIALS`를 설정해야 합니다.** 서명 키 생성은 로그인 암호를 설정하지 않습니다. 파일이 없으면 새 이미지의 `root`와 `sima` 암호가 잠기므로 SSH 키 접속이 작동하더라도 콘솔 암호 로그인은 실패합니다.
+**UART (universal asynchronous receiver/transmitter)/콘솔 암호 로그인에는 빌드 전에 `PIB_CREDENTIALS`를 설정해야 합니다.** 서명 키 생성은 로그인 암호를 설정하지 않습니다. 파일이 없으면 새 이미지의 `root`와 `sima` 암호가 잠기므로 SSH (Secure Shell) 키 접속이 작동하더라도 콘솔 암호 로그인은 실패합니다.
 
 프로젝트 폴더에서 호스트 OpenSSL로 암호 해시가 담긴 보호된 파일을 만듭니다. `root`, `sima` 순서로 암호를 입력하고 확인합니다.
 
@@ -80,7 +80,7 @@ pib verify
 ```
 
 
-빌드는 새 루트 파일 시스템을 만들고 프로젝트 입력을 적용하며 배포 아티팩트를 생성한 뒤 SWU를 서명하고 검증합니다. 결과와 패키지 매니페스트, SBOM, 체크섬은 `out/`에 저장됩니다.
+빌드는 새 루트 파일 시스템을 만들고 프로젝트 입력을 적용하며 배포 아티팩트를 생성한 뒤 SWU (software update package)를 서명하고 검증합니다. 결과와 패키지 매니페스트, SBOM (software bill of materials), 체크섬은 `out/`에 저장됩니다.
 
 ## 6. 배포 및 유지 관리
 
@@ -102,36 +102,4 @@ pib verify
 
 ## CI 샘플 이미지 다운로드
 
-CI는 `sdk/pib` 설치 프로그램 패키지와 함께 최소 구성 Modalix 이미지를
-`sdk/neat-minimal`에 게시합니다. Neat 샘플 레시피는
-[examples/neat-minimal](../palette-image-builder/examples/neat-minimal/README.md)에
-설명되어 있습니다. Neat/PyNeat 0.6.2, sima-cli 2.1.23, 버전이 고정된 Sentinel,
-시스템 pip가 포함됩니다. 콘솔과 SSH에는 `sima / edgeai`로 로그인할 수 있으며,
-root 비밀번호는 잠긴 상태로 유지됩니다.
-
-각 빌드에서 새로운 서명 키와 인증서를 생성합니다. CI는 서명된 SWU, 해당 빌드의
-`ca.crt`, 이미지 매니페스트, CycloneDX SBOM, 레시피와 버전 고정 정보, 체크섬,
-다운로드 메타데이터만 게시합니다. 서명용 개인 키와 임시 서명자 인증서 파일은
-빌드가 실패한 경우에도 삭제합니다. 지속적으로 보관할 서명 시크릿은 필요하지 않습니다.
-
-샘플 SWU는 PIB 컨테이너가 게시된 후 빌드됩니다. SDK 게시는 이를 기다리지 않으므로
-샘플이 준비되기 전에 SDK의 공유 최신 포인터가 갱신될 수 있습니다.
-성공한 **Sample SWU images** 작업의 커밋을 선택하세요. 아래의 `<commit>`을
-해당 커밋의 전체 SHA로 바꾸고 원하는 브랜치 또는 태그를 선택합니다.
-
-```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
-```
-
-파일은 동일한 `sdk/<ref>/<commit>/neat-minimal/` 패키지에 게시됩니다.
-게시된 리소스 체크섬으로 다운로드한 파일을 검증합니다. 그런 다음 호환되는 보드에
-SSH로 접속할 수 있는 상태에서 다음 명령을 실행합니다.
-
-```bash
-sima-cli update --ip <device-ip> <downloaded-image>.swu --signing-cert ca.crt
-```
-
-CA는 CI 빌드마다 바뀌므로 보드가 이전 CA를 신뢰하더라도 다음 빌드를 자동으로
-신뢰하지는 않습니다. 이 개발용 이미지를 수동으로 업데이트할 때는 선택한
-아티팩트 게시 채널을 신뢰의 근거로 사용합니다. 다운로드 메타데이터가 보드를
-자동으로 플래시하지는 않습니다.
+사용 가능한 Neat 개발 이미지 다운로드, 검증 및 **DevKit 내 업데이트**는 [Neat Minimal](palette-image-builder-neat-minimal.md)을 참고하세요. 개발용 로그인과 프로덕션 SSH 비활성화 및 업데이트 신뢰 설정도 설명합니다.

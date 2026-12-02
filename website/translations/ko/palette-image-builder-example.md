@@ -1,8 +1,16 @@
 # 예제 이미지
 
-이 안내에서는 작은 애플리케이션, 설정 파일, 자동 시작 서비스를 포함한 서명된 Modalix 이미지를 만듭니다. 완전한 샘플이 PIB에 포함되어 있어 저장소 복제나 호스트 빌드 도구 설치가 필요하지 않습니다. CI에서도 같은 이미지 명세를 x86과 ARM64에서 테스트합니다.
+:::caution[개발용 이미지 전용]
+
+이 예제는 개발 및 평가용입니다. 프로덕션에서는 장치와 배포 환경에 맞는 보안을 설계하고 검증하세요. 설치 소프트웨어와 활성 서비스를 최소화하고, SSH (Secure Shell) 등 불필요한 원격 접근을 비활성화하며, 개발용 자격 증명을 교체하고 프로덕션 서명 키와 업데이트 신뢰 체계를 보호하세요. 이미지 서명과 CI (continuous integration) 검사만으로 프로덕션 준비가 입증되지는 않습니다.
+
+:::
+
+이 안내에서는 작은 애플리케이션, 설정 파일, 자동 시작 서비스를 포함한 서명된 Modalix 이미지를 만듭니다. 완전한 샘플이 PIB (Palette Image Builder)에 포함되어 있어 저장소 복제나 호스트 빌드 도구 설치가 필요하지 않습니다. CI에서도 같은 이미지 명세를 x86과 ARM64에서 테스트합니다.
 
 시작 전에 [맞춤형 이미지 워크플로](palette-image-builder.md#install-pib)에 따라 PIB를 설치하세요. 이 페이지는 포함된 예제의 파일과 명령에 집중합니다.
+
+- **[Neat Minimal](palette-image-builder-neat-minimal.md):** Neat/PyNeat, sima-cli, Sentinel이 포함된 CI 이미지를 다운로드하고 호환 DevKit을 업데이트합니다.
 
 ## 1. 예제를 프로젝트로 복사
 
@@ -39,7 +47,7 @@ pib keys init --cn 'My Company Development'
 ```
 
 
-CA, SWU 서명 인증서와 개인 키, 사용자 지정 Debian 패키지 서명 정보가 생성됩니다. 설정 후 `keys/ca.key`를 프로젝트 밖의 안전한 위치로 옮기세요. 기존 보드를 업데이트할 때도 같은 CA를 유지합니다. 출하용 이미지에는 조직의 프로덕션 서명 절차를 사용하세요.
+CA (certificate authority), SWU (software update package) 서명 인증서와 개인 키, 사용자 지정 Debian 패키지 서명 정보가 생성됩니다. 설정 후 `keys/ca.key`를 프로젝트 밖의 안전한 위치로 옮기세요. 기존 보드를 업데이트할 때도 같은 CA를 유지합니다. 출하용 이미지에는 조직의 프로덕션 서명 절차를 사용하세요.
 
 ## 3. 애플리케이션 패키징 및 서명
 
@@ -52,7 +60,7 @@ pib verify-debs
 ```
 
 
-샘플은 셸 스크립트이므로 아키텍처 `all`을 사용합니다. 컴파일된 Modalix 애플리케이션은 보통 SDK로 `arm64`용 빌드를 수행해야 합니다. PIB는 ARM64 또는 아키텍처 독립 패키지를 받으며 애플리케이션 소스 코드를 크로스 컴파일하지 않습니다.
+샘플은 셸 스크립트이므로 아키텍처 `all`을 사용합니다. 컴파일된 Modalix 애플리케이션은 보통 SDK (software development kit)로 `arm64`용 빌드를 수행해야 합니다. PIB는 ARM64 또는 아키텍처 독립 패키지를 받으며 애플리케이션 소스 코드를 크로스 컴파일하지 않습니다.
 
 ## 4. 이미지 명세 확인
 
@@ -85,7 +93,7 @@ debs:
 
 ## 5. 이미지 빌드·서명·검증
 
-빌드 전에 [보드 로그인 설정](palette-image-builder.md#4-configure-board-login)을 완료하세요. UART/콘솔 암호 로그인이 필요하면 이 셸에서 `PIB_CREDENTIALS`를 설정합니다. 미설정 시 새 이미지의 두 암호가 잠깁니다. 위의 서명 키 생성은 로그인 암호를 설정하지 않습니다.
+빌드 전에 [보드 로그인 설정](palette-image-builder.md#4-configure-board-login)을 완료하세요. UART (universal asynchronous receiver/transmitter)/콘솔 암호 로그인이 필요하면 이 셸에서 `PIB_CREDENTIALS`를 설정합니다. 미설정 시 새 이미지의 두 암호가 잠깁니다. 위의 서명 키 생성은 로그인 암호를 설정하지 않습니다.
 
 ```bash
 pib build --sign --supplier 'My Company'
@@ -125,3 +133,17 @@ cat /etc/pib-example-build
 서비스는 한 번 실행되는 애플리케이션으로, 성공하면 프로세스가 종료되어도 active 상태를 유지합니다. 저널에는 `Hello from the custom PIB image.`와 `/etc/pib-example.conf` 내용이 포함됩니다. 빌드 마커에는 `PIB example post-install hook`이 기록됩니다.
 
 CI는 두 빌더 아키텍처에서 패키지 파일, 설정, 서비스 활성화, 빌드 마커, 서명된 SWU 페이로드를 검사합니다. 위의 보드 검사는 실제 하드웨어의 시작 동작을 추가로 확인합니다.
+
+## 사용자 지정 SWU로 DevKit 업데이트
+
+PIB 프로젝트 디렉터리에서 호스트 명령으로 실행합니다. `--signing-cert`를 지원하는 최신 sima-cli와 sudo 권한이 있는 `sima` SSH 접속이 필요합니다. 호환 Modalix eLxr DevKit 주소와 `out/`의 정확한 서명된 SWU 파일명을 지정하세요.
+
+```bash
+BOARD=192.0.2.10
+SWU=out/your-image.swu
+pib verify "$SWU"
+sima-cli update --ip "$BOARD" "$SWU" --signing-cert keys/ca.crt --dryrun
+sima-cli update --ip "$BOARD" "$SWU" --signing-cert keys/ca.crt --reboot
+```
+
+`--dryrun`은 업데이트를 미리 확인합니다. 다음 명령은 프로젝트 CA로 SWU를 검증하여 설치하고 성공하면 재부팅합니다. 이후에도 같은 CA를 유지하고 `image.yaml`의 `version`을 올리세요. 비활성 슬롯을 업데이트하며 로그인 등 기존 오버레이 설정은 남을 수 있습니다. 수동 설치와 최초 CA 설정은 [업데이트 참조](palette-image-builder-reference.md#installing-an-swu)를 확인하세요. 비어 있거나 호환되지 않는 장치는 플랫폼 프로비저닝 절차를 사용합니다. SWU는 원시 디스크 이미지가 아닙니다.

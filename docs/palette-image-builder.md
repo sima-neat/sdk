@@ -1,6 +1,6 @@
 # Custom Image Workflow
 
-Use Palette Image Builder (PIB), a companion to Palette SDK, to turn your software
+Use Palette Image Builder (PIB), a companion to Palette SDK (software development kit), to turn your software
 and system configuration into a custom Modalix eLxr image. This page explains the
 general process. For a complete package, service, and overlay recipe, follow
 [Example Image](palette-image-builder-example.md).
@@ -50,7 +50,7 @@ files for the target. PIB assembles packages; it does not compile application
 source. See [Palette SDK System Stack](sdk-architecture.md) for the component roles.
 The kernel is the exception: `pib package` builds it, from SiMa's public source
 or yours, into kernel packages in `custom-debs/`; see
-[Building the kernel](palette-image-builder-reference.md#building-the-kernel).
+[Building the kernel](palette-image-builder-kernel.md).
 
 List Debian package names in `image.yaml`, rather than `.deb` filenames. Use an
 overlay for files and a hook for changes that must follow package installation.
@@ -65,14 +65,14 @@ For development, create your project signing identity once:
 pib keys init --cn 'My Company Development'
 ```
 
-Keep the CA private key offline after setup. Preserve the same CA when updating
+Keep the CA (certificate authority) private key offline after setup. Preserve the same CA when updating
 existing boards, and use your organization's production signing process for
 shipping images. See the [signing reference](palette-image-builder-reference.md#signing)
 for external keys, renewal, and separate build/sign workflows.
 
 ## 4. Configure board login
 
-**For UART/console password login, set `PIB_CREDENTIALS` before building.** Signing-key creation does not set login passwords. Without this file, a fresh image leaves both `root` and `sima` passwords locked, so console password login fails even if SSH key access works.
+**For UART (universal asynchronous receiver/transmitter)/console password login, set `PIB_CREDENTIALS` before building.** Signing-key creation does not set login passwords. Without this file, a fresh image leaves both `root` and `sima` passwords locked, so console password login fails even if SSH (Secure Shell) key access works.
 
 From the project directory, use OpenSSL on the host to generate a protected file containing password hashes. Enter and confirm a password for `root`, then for `sima`:
 
@@ -102,8 +102,8 @@ pib verify
 ```
 
 The build creates a new root filesystem, applies the project inputs, generates
-deployment artifacts, and signs and verifies the SWU. Results are written to
-`out/`, alongside a package manifest, SBOM, and checksums.
+deployment artifacts, and signs and verifies the SWU (software update package). Results are written to
+`out/`, alongside a package manifest, SBOM (software bill of materials), and checksums.
 
 ## 6. Deploy and maintain
 
@@ -131,35 +131,4 @@ See [media and partition layout](palette-image-builder-reference.md#media-and-pa
 
 ## Download the CI sample image
 
-CI publishes a minimal Modalix image under `sdk/neat-minimal`, alongside the
-`sdk/pib` installer package. The Neat sample recipe is documented in
-[examples/neat-minimal](../palette-image-builder/examples/neat-minimal/README.md).
-It includes Neat/PyNeat 0.6.2, sima-cli 2.1.23, pinned Sentinel, system pip,
-and the `sima / edgeai` console/SSH login; root remains password-locked.
-
-Each build generates a new signing identity. CI publishes only the signed SWU,
-its matching `ca.crt`, image manifest, CycloneDX SBOM, recipe/version lock,
-checksums, and download metadata. Private signing keys and temporary leaf-certificate files
-are discarded, including on failure. No persistent signing secrets are needed.
-
-Sample SWUs are built after the PIB container is published. SDK publication does
-not wait for them, so the shared SDK latest pointer can advance before the sample
-is ready. Select the commit from a successful **Sample SWU images** job. Replace
-`<commit>` below with that full commit SHA (and select the intended ref):
-
-```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
-```
-
-The files are published under the same `sdk/<ref>/<commit>/neat-minimal/` package.
-Use the published resource checksums to verify the downloaded files. Then,
-with working SSH access to a compatible board:
-
-```bash
-sima-cli update --ip <device-ip> <downloaded-image>.swu --signing-cert ca.crt
-```
-
-The CA changes on each CI build, so the board's previous CA does not automatically
-trust the next build. The selected artifact publication channel supplies the trust
-for this manual development-image update. The download metadata does not flash a
-board automatically.
+For the usable Neat development image, download, verification, and **on-DevKit update** instructions, see [Neat Minimal](palette-image-builder-neat-minimal.md). The topic also explains the development login and production guidance for disabling SSH and provisioning update trust.

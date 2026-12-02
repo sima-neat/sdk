@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
 root=$1
+if ! grep -qx 'CONFIG_WIREGUARD=m' "$root/boot/config-6.18.3-modalix"; then
+    echo 'Neat Minimal requires its custom CONFIG_WIREGUARD=m kernel; follow prepare-kernel.py and pib package.' >&2
+    exit 1
+fi
+test -s "$root/usr/share/pib-example/kernel-source.json"
 # Explicit development-image login: sima/edgeai; root stays password-locked.
 printf '%s\n' 'sima:$6$pibNeatExample$fKrd7/roa4S6ToXQDhXa8yQRU1fHdaTTzoOyhhFkMsGSWThCV.rWVW1R71vlF5D6UwVygqvispE3MNYdGiDYZ0' | chroot "$root" chpasswd -e
 chroot "$root" usermod --password '!' root

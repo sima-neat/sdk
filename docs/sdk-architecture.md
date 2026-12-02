@@ -1,6 +1,6 @@
 # Palette SDK System Stack
 
-The Palette SDK provides the tools to build software for Modalix. Palette Image
+The Palette SDK (software development kit) provides the tools to build software for Modalix. Palette Image
 Builder (PIB) assembles that software into a custom eLxr operating-system image.
 They are separate containers: use the Palette SDK toolchain to prepare target
 software and PIB to assemble the device image. This guide is for system engineers
@@ -13,9 +13,16 @@ the SDK compatibility catalog. It can be skipped when not needed. The extension
 compiles model artifacts; the SDK toolchain builds the application that uses them,
 and PIB packages the deployable software into a system image.
 
-[![Palette SDK system stack: SDK development tools and Model Compiler extension supply software to the separate PIB companion, which creates images for a Modalix DevKit.](../images/palette-sdk-system-stack.svg#gh-light-mode-only)](../images/palette-sdk-system-stack.svg)
+PIB also provides an **optional custom kernel build** step. Its `pib package` command
+uses the bundled ARM64 compiler, `make`, and Debian packaging
+tools to turn kernel source and configuration into `.deb` packages. Put these in
+`custom-debs/`, sign them, and include them during image assembly. This step does
+not require the SDK container; keep the standard kernel when no changes are needed.
+See [Build Kernel Packages](palette-image-builder-kernel.md) for the steps.
 
-[![Palette SDK system stack: SDK development tools and Model Compiler extension supply software to the separate PIB companion, which creates images for a Modalix DevKit.](../images/palette-sdk-system-stack-dark.svg#gh-dark-mode-only)](../images/palette-sdk-system-stack-dark.svg)
+[![Palette SDK system stack: SDK tools supply application and model packages; PIB optionally builds custom kernel packages, then assembles signed images for a Modalix DevKit.](../images/palette-sdk-system-stack.svg#gh-light-mode-only)](../images/palette-sdk-system-stack.svg)
+
+[![Palette SDK system stack: SDK tools supply application and model packages; PIB optionally builds custom kernel packages, then assembles signed images for a Modalix DevKit.](../images/palette-sdk-system-stack-dark.svg#gh-dark-mode-only)](../images/palette-sdk-system-stack-dark.svg)
 
 ## What runs where
 
@@ -24,7 +31,7 @@ and PIB packages the deployable software into a system image.
 | sima-cli | Your computer | Installs packages and starts or configures the development environment |
 | Palette SDK container | Docker on your computer | Cross-compiles applications against the ARM64 sysroot and provides development tools |
 | Model Compiler extension | Your development environment, installed during SDK setup | Compiles models for Modalix acceleration |
-| PIB container | Docker on your computer | Builds root filesystems, packages, disk images, and signed SWU updates from your image specification |
+| PIB container | Docker on your computer | Builds root filesystems, packages, disk images, and signed SWU (software update package) updates from your image specification |
 | Modalix DevKit | The target device | Runs the ARM64 application and the installed eLxr image |
 
 Both SDK and PIB have native x86 and ARM64 container variants. Docker selects the
@@ -76,13 +83,14 @@ The container's platform release determines the compatible image inputs. PIB
 rejects a project for a different platform release. The image version adds a
 numeric build number, such as `3.0.0.1`, and is used by the update policy.
 
-Retain the build manifest, SBOM, checksums, and signing identity alongside each
+Retain the build manifest, SBOM (software bill of materials), checksums, and signing identity alongside each
 release. These identify what was shipped and allow subsequent updates to remain
-under the same trusted CA. Signing keys are not embedded in the published builder
+under the same trusted CA (certificate authority). Signing keys are not embedded in the published builder
 container.
 
 ## Choose the right next step
 
 - To create a first image, follow the [Custom Image Workflow](palette-image-builder.md).
+- To customize the kernel, follow [Build Kernel Packages](palette-image-builder-kernel.md).
 - To build the working application example, follow the [Example Image](palette-image-builder-example.md).
-- For custom kernels, external signing identities, and board updates, use the [Palette Image Builder Reference](palette-image-builder-reference.md).
+- For external signing identities and board updates, use the [Palette Image Builder Reference](palette-image-builder-reference.md).

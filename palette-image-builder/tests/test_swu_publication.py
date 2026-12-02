@@ -23,6 +23,9 @@ class SWUPublication(unittest.TestCase):
         (root / 'keys').mkdir()
         (root / 'image.yaml').write_text('base: minimal\ntarget: modalix\nrelease: 3.0.1\nversion: 3.0.1.5\n')
         (root / 'versions.json').write_text('{}\n')
+        record = root / 'overlay/usr/share/pib-example/kernel-source.json'
+        record.parent.mkdir(parents=True)
+        record.write_text('{"custom_commit": "fixture"}\n')
         (root / 'keys/ca.crt').write_text('public CA fixture\n')
         (root / 'keys/swu-signing.key').write_text('PRIVATE KEY MUST NOT BE PUBLISHED')
         stem = 'elxr-minimal-modalix-3.0.1.5-agate-arm64'
@@ -43,7 +46,7 @@ class SWUPublication(unittest.TestCase):
             with patch.object(package.subprocess, 'run') as verify:
                 metadata = package.prepare(ws, out, 'a' * 40)
             self.assertEqual(metadata['name'], 'neat-minimal')
-            self.assertEqual(len(list(out.iterdir())), 8)
+            self.assertEqual(len(list(out.iterdir())), 9)
             self.assertEqual(set(metadata['resources']) | {'metadata.json'}, {p.name for p in out.iterdir()})
             self.assertNotIn('swu-signing.key', metadata['resources'])
             self.assertNotIn('accidental.secret.asc', metadata['resources'])
@@ -56,6 +59,9 @@ class SWUPublication(unittest.TestCase):
                 digest, name = line.split('  ', 1)
                 self.assertEqual(digest, package.checksum(out / name))
             self.assertIn('--signing-cert ca.crt', metadata['installation']['post-message'])
+            self.assertIn('On the DevKit: sudo sima-cli update', metadata['installation']['post-message'])
+            self.assertNotIn('--ip', metadata['installation']['post-message'])
+            self.assertIn('production update trust', metadata['installation']['post-message'])
 
     def test_corruption_and_ca_verification_failure_block_metadata(self):
         for corruption in (True, False):

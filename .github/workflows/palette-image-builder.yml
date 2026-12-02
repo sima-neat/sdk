@@ -25,7 +25,7 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && 'Build and test fork' || 'Build and test' }} ${{ matrix.arch }}
     environment: ${{ vars.VULCAN_ENV || 'production' }}
     runs-on: [self-hosted, linux, "${{ matrix.runner_arch }}", "vulcan-${{ vars.VULCAN_ENV || 'production' }}", ubuntu, default]
-    timeout-minutes: 60  # a cold build also installs pib package's toolchain
+    timeout-minutes: 120  # fork qualification also builds the custom kernel
     env:
       PIB_SMOKE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
     permissions:
@@ -116,7 +116,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/palette-image-builder/host/pib"
       # Fork PRs have no published image digest. Qualify Neat minimal locally
       # on ARM; trusted pushes use the downstream published-image workflow.
-      - name: Build and qualify the minimal Neat SWU
+      - name: Build and qualify Neat Minimal with its custom WireGuard kernel
         if: github.event_name == 'pull_request' && matrix.arch == 'aarch64'
         env:
           PIB_IMAGE: palette-image-builder:neat-ci

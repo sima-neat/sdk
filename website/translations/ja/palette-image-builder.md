@@ -1,6 +1,6 @@
 # カスタムイメージの作成フロー
 
-Palette SDK の補完ツールである Palette Image Builder（PIB）を使って、ソフトウェアとシステム設定から Modalix 用のカスタム eLxr イメージを作成します。このページは全体の流れを説明します。パッケージ、サービス、オーバーレイを実際に作る手順は[イメージの例](palette-image-builder-example.md)をご覧ください。
+Palette SDK (software development kit) の補完ツールである Palette Image Builder（PIB (Palette Image Builder)）を使って、ソフトウェアとシステム設定から Modalix 用のカスタム eLxr イメージを作成します。このページは全体の流れを説明します。パッケージ、サービス、オーバーレイを実際に作る手順は[イメージの例](palette-image-builder-example.md)をご覧ください。
 
 ## PIB をインストールする
 
@@ -34,7 +34,7 @@ cd my-image
 | `overlay/` | ルートファイルシステムにコピーする設定などのファイル |
 | `hooks/` | サービス有効化など、パッケージインストール後の処理 |
 
-Palette SDK でアプリケーションをビルドし、モデルをコンパイルした後、ターゲットに必要なファイルをパッケージ化します。PIB はパッケージを組み立てるツールであり、アプリケーションソースはコンパイルしません。各コンポーネントの役割は [Palette SDK システムスタック](sdk-architecture.md)をご覧ください。ただし、カーネルは例外です。`pib package` が SiMa の公開ソースまたは独自のソースからカーネルをビルドし、カーネルパッケージとして `custom-debs/` に出力します。[カーネルのビルド](palette-image-builder-reference.md#building-the-kernel)を参照してください。
+Palette SDK でアプリケーションをビルドし、モデルをコンパイルした後、ターゲットに必要なファイルをパッケージ化します。PIB はパッケージを組み立てるツールであり、アプリケーションソースはコンパイルしません。各コンポーネントの役割は [Palette SDK システムスタック](sdk-architecture.md)をご覧ください。ただし、カーネルは例外です。`pib package` が SiMa の公開ソースまたは独自のソースからカーネルをビルドし、カーネルパッケージとして `custom-debs/` に出力します。[カーネルのビルド](palette-image-builder-kernel.md)を参照してください。
 
 `image.yaml` には `.deb` ファイル名ではなく Debian パッケージ名を指定します。ファイルにはオーバーレイ、インストール後の変更にはフックを使います。パッケージ、カーネル、フックの詳細な規則は[カスタマイズのリファレンス](palette-image-builder-reference.md#customization)にあります。
 
@@ -47,11 +47,11 @@ pib keys init --cn 'My Company Development'
 ```
 
 
-設定後は CA 秘密鍵をオフラインで保管します。既存ボードの更新には同じ CA を維持し、出荷用イメージには組織の本番署名プロセスを使用してください。外部鍵、更新、ビルドと署名の分離については[署名のリファレンス](palette-image-builder-reference.md#signing)を参照してください。
+設定後は CA (certificate authority) 秘密鍵をオフラインで保管します。既存ボードの更新には同じ CA を維持し、出荷用イメージには組織の本番署名プロセスを使用してください。外部鍵、更新、ビルドと署名の分離については[署名のリファレンス](palette-image-builder-reference.md#signing)を参照してください。
 
 ## 4. ボードのログインを設定する
 
-**UART／コンソールのパスワードログインには、ビルド前に `PIB_CREDENTIALS` を設定してください。** 署名鍵の生成ではログインパスワードは設定されません。このファイルがなければ、新規イメージの `root` と `sima` のパスワードはロックされ、SSH 鍵で接続できてもコンソールのパスワードログインは失敗します。
+**UART (universal asynchronous receiver/transmitter)／コンソールのパスワードログインには、ビルド前に `PIB_CREDENTIALS` を設定してください。** 署名鍵の生成ではログインパスワードは設定されません。このファイルがなければ、新規イメージの `root` と `sima` のパスワードはロックされ、SSH (Secure Shell) 鍵で接続できてもコンソールのパスワードログインは失敗します。
 
 プロジェクト内から、ホストの OpenSSL でパスワードハッシュを含む保護されたファイルを作ります。最初に `root`、次に `sima` のパスワードを入力して確認します。
 
@@ -80,7 +80,7 @@ pib verify
 ```
 
 
-ビルドは新しいルートファイルシステムを作成し、プロジェクトの入力を適用し、デプロイ用成果物を生成して SWU を署名・検証します。成果物、パッケージマニフェスト、SBOM、チェックサムは `out/` に出力されます。
+ビルドは新しいルートファイルシステムを作成し、プロジェクトの入力を適用し、デプロイ用成果物を生成して SWU (software update package) を署名・検証します。成果物、パッケージマニフェスト、SBOM (software bill of materials)、チェックサムは `out/` に出力されます。
 
 ## 6. デプロイして保守する
 
@@ -102,37 +102,4 @@ pib verify
 
 ## CI サンプルイメージのダウンロード
 
-CI は、`sdk/pib` インストーラーパッケージと並べて、最小構成の Modalix
-イメージを `sdk/neat-minimal` に公開します。Neat サンプルのレシピは
-[examples/neat-minimal](../palette-image-builder/examples/neat-minimal/README.md)
-に記載されています。Neat/PyNeat 0.6.2、sima-cli 2.1.23、バージョンを固定した
-Sentinel、システムの pip が含まれ、コンソールと SSH には `sima / edgeai`
-でログインできます。root のパスワードはロックされたままです。
-
-ビルドごとに新しい署名用の鍵と証明書を生成します。CI が公開するのは、
-署名済み SWU、対応する `ca.crt`、イメージマニフェスト、CycloneDX SBOM、
-レシピとバージョン固定情報、チェックサム、ダウンロード用メタデータのみです。
-署名用の秘密鍵と一時的な署名者証明書ファイルは、失敗時も削除します。
-永続的な署名シークレットを管理する必要はありません。
-
-サンプル SWU は PIB コンテナの公開後にビルドします。SDK の公開は完了を待たないため、
-サンプルの準備ができる前に SDK 共通の最新ポインターが進むことがあります。
-成功した **Sample SWU images** ジョブのコミットを選んでください。
-以下の `<commit>` をその完全なコミット SHA に置き換え、目的のブランチまたはタグを選びます。
-
-```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
-```
-
-ファイルは同じ `sdk/<ref>/<commit>/neat-minimal/` パッケージ内に公開されます。
-公開されたリソースのチェックサムでダウンロードしたファイルを検証してください。
-その後、互換性のあるボードに SSH 接続できる状態で、次を実行します。
-
-```bash
-sima-cli update --ip <device-ip> <downloaded-image>.swu --signing-cert ca.crt
-```
-
-CA は CI のビルドごとに変わるため、ボードが以前の CA を信頼していても、
-次のビルドを自動的に信頼することはありません。この開発用イメージを手動で
-更新する際は、選択したアーティファクト公開チャネルが信頼の基盤になります。
-ダウンロード用メタデータによってボードが自動的に書き換えられることはありません。
+実用的な Neat 開発イメージの取得、検証、**DevKit 内での更新**は [Neat Minimal](palette-image-builder-neat-minimal.md)を参照してください。開発用ログインと、本番での SSH 無効化・更新 CA の設定も説明します。
