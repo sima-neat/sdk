@@ -64,6 +64,10 @@ jobs:
             -f palette-image-builder/examples/neat-minimal/Dockerfile \
             -t palette-image-builder:neat-ci palette-image-builder
           image=palette-image-builder:neat-ci
+          # Fail before compiling a kernel if image/package platform selection
+          # did not run while deriving the example container.
+          docker run --rm --network none --entrypoint python3 "$image" -c \
+            'import json; from pathlib import Path; expected=json.loads(Path("/usr/share/pib/examples/neat-minimal/versions.json").read_text())["platform"]; assert Path("/etc/pib-release").read_text().strip() == expected; assert json.loads(Path("/usr/share/pib/sbp/sources.json").read_text())["release"] == expected'
           echo "PIB_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Restore verified Debian downloads
         uses: actions/cache/restore@v4

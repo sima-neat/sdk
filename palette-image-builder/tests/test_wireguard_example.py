@@ -19,11 +19,30 @@ def load(name):
 
 
 kernel = load('prepare-kernel')
+builder = load('configure-builder')
 
 
 class WireGuardExample(unittest.TestCase):
     def git(self, path, *args):
         return subprocess.check_output(['git', '-C', str(path), *args], text=True).strip()
+
+    def test_builder_uses_the_example_release_for_images_and_packages(self):
+        for with_sbp in (False, True):
+            with self.subTest(with_sbp=with_sbp), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'versions.json').write_text('{"platform": "3.0.1"}')
+                release = root / 'pib-release'
+                release.write_text('3.0.0\n')
+                sources = root / 'sources.json'
+                if with_sbp:
+                    sources.write_text('{"release": "3.0.0", "kernel": "preserve"}')
+                builder.configure(root, release, sources)
+                self.assertEqual(release.read_text(), '3.0.1\n')
+                if with_sbp:
+                    self.assertEqual(json.loads(sources.read_text()),
+                                     {'release': '3.0.1', 'kernel': 'preserve'})
+                else:
+                    self.assertFalse(sources.exists())
 
     def test_source_is_one_reproducible_commit_and_a_complete_bare_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
