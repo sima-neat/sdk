@@ -78,7 +78,7 @@ jobs:
         run: |
           set -o pipefail
           palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-swu.log"
-      - name: Stage the signed Neat SWU and matching public CA
+      - name: Stage Neat SWU, disk image and matching public CA
         run: |
           mkdir -p "${RUNNER_TEMP}/pib-swu-package"
           docker run --rm --entrypoint python3 \
@@ -94,7 +94,7 @@ jobs:
             bash palette-image-builder/ci/cleanup-signing-material.sh \
               --owner "$PIB_SMOKE_OWNER" "$PIB_TEST_OUTPUT"
           fi
-      - name: Upload public Neat SWU package
+      - name: Upload public Neat image package
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
@@ -154,7 +154,7 @@ jobs:
             ${{ runner.temp }}/pib-swu/workspace/out/SHA256SUMS
 
   publish-swu-package:
-    name: Publish signed SWU and matching CA to Vulcan
+    name: Publish Neat SWU, disk image and matching CA to Vulcan
     if: github.event_name != 'pull_request'
     needs: qualify
     permissions:
@@ -168,4 +168,4 @@ jobs:
       artifact_pattern: sdk-neat-minimal
       artifact_folder: neat-minimal
       artifact_glob: "**/*"
-      min_artifact_count: 9
+      min_artifact_count: 12

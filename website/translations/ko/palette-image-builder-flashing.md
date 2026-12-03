@@ -50,6 +50,8 @@ netboot-3.0.1/                 # $IMAGE_FOLDER
 
 두 파일 모두 압축된 상태로 유지합니다. `$IMAGE_FOLDER`에 압축 해제된 TFTP 디렉터리나 별도의 tRoot 파일은 필요하지 않습니다.
 
+CI에서 게시한 Neat Minimal 디스크 이미지는 [`-t img`로 다운로드](palette-image-builder-neat-minimal.md#download-the-disk-image-on-a-host)한 후 위에서 로컬로 빌드한 이미지 대신 해당 `.img.gz`만 `$IMAGE_FOLDER`에 복사합니다.
+
 ## 보드를 복구 OS로 부팅
 
 다음 두 경로 중 하나를 선택합니다. 두 경로 모두 호스트 TFTP 서버를 시작하고 eMMC를 쓰기 전에 보드를 임시 SiMa 복구 OS로 부팅합니다. 작업 중 호스트와 TFTP 서버를 계속 실행합니다.

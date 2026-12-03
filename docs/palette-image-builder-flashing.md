@@ -50,6 +50,8 @@ netboot-3.0.1/                 # $IMAGE_FOLDER
 
 Keep both files compressed. No extracted TFTP directory or separate tRoot file is needed in `$IMAGE_FOLDER`.
 
+For the CI-published Neat Minimal disk image, use the [`-t img` download](palette-image-builder-neat-minimal.md#download-the-disk-image-on-a-host), then copy only its `.img.gz` into `$IMAGE_FOLDER` in place of the locally built image above.
+
 ## Boot the board into the recovery OS
 
 Choose one of the following paths. Both start the host TFTP server and boot the board into the temporary SiMa recovery OS before writing eMMC. Keep the host and TFTP server running throughout.

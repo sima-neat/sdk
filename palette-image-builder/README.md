@@ -81,7 +81,8 @@ signed SWU's rootfs to prove all customizations and the CA reached the payload.
 It does not contact a board. Private signing material is removed on success or failure. On the ARM64 job,
 CI also builds the pinned `neat-minimal` example with system PyNeat and pip,
 verifies its runtime and SSH login, and publishes its signed SWU and matching
-public CA under `sdk/neat-minimal` on Vulcan. Qualification logs, SBOMs,
+public CA under `sdk/neat-minimal` on Vulcan. The `-t img` metadata variant
+downloads the compressed disk image for initial flashing, with its own checksum list. Qualification logs, SBOMs,
 checksums, and manifests are retained.
 
 ## Building the kernel: `pib package`

@@ -50,6 +50,19 @@ systemctl is-active simaai-sentinel
 
 컨테이너 검사는 실제 부팅, 추론, 업데이트 검증을 대신하지 않습니다. 커스텀 빌드는 [Neat Minimal 레시피](../palette-image-builder/examples/neat-minimal/README.md)를 따르세요.
 
+## 호스트에서 디스크 이미지 다운로드
+
+최초 eMMC 플래시에는 호스트에서 `-t img`로 압축된 디스크 이미지를 다운로드합니다. Sample SWU images 작업이 성공한 커밋을 선택합니다. 이 옵션은 `metadata-img.json`을 선택하며 기본 패키지는 계속 SWU를 다운로드합니다. 아래 명령은 Ubuntu 또는 macOS에서 디스크 이미지 리소스 세트를 검증합니다.
+
+```bash
+sima-cli neat install sdk/neat-minimal@develop:<commit> -t img \
+  --download-only --install-dir neat-minimal-img
+cd neat-minimal-img
+shasum -a 256 -c SHA256SUMS-img
+```
+
+`.img.gz`는 압축된 상태로 유지합니다. 호환 SiMa TFTP 아카이브를 별도로 다운로드하고 [보드 최초 플래시](palette-image-builder-flashing.md)를 따르세요. 패키지 다운로드만으로 보드를 플래시하지는 않습니다.
+
 ## WireGuard를 포함한 사용자 지정 커널
 
 Neat Minimal은 고정 Neat 입력과 함께 `CONFIG_WIREGUARD=m`인 Modalix 커널 및 `wireguard-tools`를 기본 포함합니다. [Neat Minimal 빌드 레시피](../palette-image-builder/examples/neat-minimal/README.md)에서 소스 준비, 커널 패키지 빌드, 서명된 이미지 조립을 따르세요. 커밋은 `kernel-source.json`에 기록됩니다. DevKit에서 `modinfo wireguard`, `sudo modprobe wireguard`, `wg --version`으로 확인합니다. 피어 키, 경로, 서비스는 별도 설정하며 터널은 자동 시작하지 않습니다.

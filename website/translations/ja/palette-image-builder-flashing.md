@@ -50,6 +50,8 @@ netboot-3.0.1/                 # $IMAGE_FOLDER
 
 両方とも圧縮したままにします。`$IMAGE_FOLDER` に展開済みの TFTP ディレクトリや単独の tRoot ファイルを用意する必要はありません。
 
+CI が公開する Neat Minimal ディスクイメージは、[`-t img` でダウンロード](palette-image-builder-neat-minimal.md#download-the-disk-image-on-a-host)し、上記のローカルビルド済みイメージの代わりに、その `.img.gz` だけを `$IMAGE_FOLDER` にコピーします。
+
 ## ボードで復旧 OS を起動する
 
 以下のいずれかの方法を選びます。どちらもホストの TFTP サーバーを起動し、eMMC に書き込む前に一時的な SiMa 復旧 OS をボードで起動します。ホストと TFTP サーバーは動かしたままにします。

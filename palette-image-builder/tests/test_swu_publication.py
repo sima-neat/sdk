@@ -30,7 +30,7 @@ class SWUPublication(unittest.TestCase):
         (root / 'keys/swu-signing.key').write_text('PRIVATE KEY MUST NOT BE PUBLISHED')
         stem = 'elxr-minimal-modalix-3.0.1.5-agate-arm64'
         files = {stem + '.swu': 'signed SWU fixture', stem + '.manifest.json': json.dumps({'version': '3.0.1.5', 'release': '3.0.1'}),
-                 stem + '.cdx.json': '{}'}
+                 stem + '.cdx.json': '{}', stem + '.img.gz': 'compressed disk image fixture'}
         for name, content in files.items():
             (root / 'out' / name).write_text(content)
         (root / 'out/SHA256SUMS').write_text(''.join(f'{package.checksum(root / "out" / name)}  {name}\n' for name in files))
@@ -46,8 +46,25 @@ class SWUPublication(unittest.TestCase):
             with patch.object(package.subprocess, 'run') as verify:
                 metadata = package.prepare(ws, out, 'a' * 40)
             self.assertEqual(metadata['name'], 'neat-minimal')
-            self.assertEqual(len(list(out.iterdir())), 9)
-            self.assertEqual(set(metadata['resources']) | {'metadata.json'}, {p.name for p in out.iterdir()})
+            self.assertEqual(len(list(out.iterdir())), 12)
+            img = json.loads((out / 'metadata-img.json').read_text())
+            self.assertEqual(set(metadata['resources']) | set(img['resources']) | {'metadata.json', 'metadata-img.json'},
+                             {p.name for p in out.iterdir()})
+            disk = next((ws / 'out').glob('*.img.gz')).name
+            swu = next(p.name for p in (ws / 'out').glob('*.swu') if not p.name.endswith('.unsigned.swu'))
+            self.assertIn(disk, img['resources'])
+            self.assertNotIn(disk, metadata['resources'])
+            self.assertNotIn(swu, img['resources'])
+            self.assertEqual(img['installation']['script'], '')
+            self.assertIn('--netboot --images', img['installation']['post-message'])
+            self.assertEqual(img['platforms'][0]['type'], 'host')
+            for name, digest in img['resources-checksum'].items():
+                self.assertEqual(digest, package.checksum(out / name))
+            for line in (out / 'SHA256SUMS-img').read_text().splitlines():
+                digest, name = line.split('  ', 1)
+                self.assertIn(name, img['resources'])
+                self.assertNotIn(name, {swu, 'SHA256SUMS'})
+                self.assertEqual(digest, package.checksum(out / name))
             self.assertNotIn('swu-signing.key', metadata['resources'])
             self.assertNotIn('accidental.secret.asc', metadata['resources'])
             self.assertFalse(any(p.name.endswith('.unsigned.swu') for p in out.iterdir()))
@@ -75,6 +92,41 @@ class SWUPublication(unittest.TestCase):
                     with self.assertRaises((ValueError, subprocess.CalledProcessError)):
                         package.prepare(ws, out, 'a' * 40)
                 self.assertFalse((out / 'metadata.json').exists())
+
+    def test_disk_corruption_during_copy_blocks_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = self.workspace(root / 'workspace')
+            out = root / 'public'
+            copy = shutil.copyfile
+            def corrupt_copy(source, destination):
+                copy(source, destination)
+                if source.name.endswith('.img.gz'):
+                    destination.write_text('corrupted during copy')
+            with patch.object(package.shutil, 'copyfile', side_effect=corrupt_copy), \
+                    self.assertRaisesRegex(ValueError, 'staged checksum mismatch'):
+                package.prepare(ws, out, 'a' * 40)
+            self.assertFalse((out / 'metadata-img.json').exists())
+
+    def test_invalid_disk_image_blocks_both_metadata_variants(self):
+        for invalid in ('missing', 'symlink', 'corrupt'):
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                ws = self.workspace(root / 'workspace')
+                disk = next((ws / 'out').glob('*.img.gz'))
+                if invalid == 'missing':
+                    disk.unlink()
+                elif invalid == 'symlink':
+                    disk.unlink()
+                    disk.symlink_to(ws / 'keys/swu-signing.key')
+                else:
+                    disk.write_text('corrupt')
+                out = root / 'public'
+                with patch.object(package.subprocess, 'run') as verify, self.assertRaises(ValueError):
+                    package.prepare(ws, out, 'a' * 40)
+                verify.assert_not_called()
+                self.assertFalse((out / 'metadata.json').exists())
+                self.assertFalse((out / 'metadata-img.json').exists())
 
     def test_smoke_exit_trap_removes_keys_when_build_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

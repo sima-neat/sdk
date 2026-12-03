@@ -50,6 +50,8 @@ netboot-3.0.1/                 # $IMAGE_FOLDER
 
 兩個檔案都保持壓縮狀態。`$IMAGE_FOLDER` 內不需要解壓縮後的 TFTP 目錄或獨立的 tRoot 檔案。
 
+若要使用 CI 發佈的 Neat Minimal 磁碟映像檔，請[以 `-t img` 下載](palette-image-builder-neat-minimal.md#download-the-disk-image-on-a-host)，再將其中的 `.img.gz` 複製到 `$IMAGE_FOLDER`，取代上方在本機建置的映像檔。
+
 ## 將開發板啟動至復原 OS
 
 選擇下列其中一種方式。兩者都會啟動主機的 TFTP 伺服器，並先將開發板啟動至暫時的 SiMa 復原 OS，再寫入 eMMC。過程中請保持主機與 TFTP 伺服器運作。

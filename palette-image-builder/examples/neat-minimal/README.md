@@ -149,3 +149,21 @@ development convenience, not an independent production trust root.
 
 Artifact inspection verifies packaging and signatures. It does not qualify
 physical boot, module loading, inference, telemetry, or VPN traffic on a DevKit.
+
+## Download the published disk image
+
+The default `sdk/neat-minimal` metadata downloads the signed SWU for updates.
+Use `-t img` on a host to select `metadata-img.json` and download the compressed
+disk image for initial eMMC flashing, choosing a successful sample-build commit:
+
+```bash
+sima-cli neat install sdk/neat-minimal@develop:<commit> -t img \
+  --download-only --install-dir neat-minimal-img
+cd neat-minimal-img
+shasum -a 256 -c SHA256SUMS-img
+```
+
+Keep the disk image compressed and obtain the matching SiMa TFTP recovery bundle
+separately. See [Initial Board Flashing](../../../docs/palette-image-builder-flashing.md).
+Each metadata variant has its own checksum list, so SWU verification does not
+require downloading the disk image.

@@ -50,6 +50,19 @@ systemctl is-active simaai-sentinel
 
 容器檢查不代表已完成實機開機、推論或更新驗證。自訂建置請參閱 [Neat Minimal 配方](../palette-image-builder/examples/neat-minimal/README.md)。
 
+## 在主機下載磁碟映像檔
+
+首次燒錄 eMMC 時，請在主機使用 `-t img` 下載壓縮磁碟映像檔。選擇 Sample SWU images 工作已成功的提交。此選項會選用 `metadata-img.json`；預設套件仍會下載 SWU。下方指令可在 Ubuntu 或 macOS 驗證磁碟映像檔的整組資源。
+
+```bash
+sima-cli neat install sdk/neat-minimal@develop:<commit> -t img \
+  --download-only --install-dir neat-minimal-img
+cd neat-minimal-img
+shasum -a 256 -c SHA256SUMS-img
+```
+
+請保持 `.img.gz` 的壓縮狀態。另行下載相符的 SiMa TFTP 壓縮檔，並依[開發板初次燒錄](palette-image-builder-flashing.md)操作。下載套件本身不會燒錄開發板。
+
 ## 含 WireGuard 的自訂核心
 
 Neat Minimal 預設包含固定的 Modalix 核心（`CONFIG_WIREGUARD=m`）與 `wireguard-tools`，以及固定 Neat 輸入。依 [Neat Minimal 建置配方](../palette-image-builder/examples/neat-minimal/README.md)準備來源、建置核心套件及已簽署映像。提交記錄在 `kernel-source.json`。在 DevKit 上執行 `modinfo wireguard`、`sudo modprobe wireguard` 與 `wg --version` 檢查。對等端金鑰、路由與服務需另行設定；映像不會自動啟動通道。

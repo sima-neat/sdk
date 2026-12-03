@@ -50,6 +50,19 @@ Provision the production update CA (certificate authority) independently before 
 
 Container artifact checks do not establish physical boot, inference, or update qualification. For custom builds, follow the [Neat Minimal recipe](../palette-image-builder/examples/neat-minimal/README.md).
 
+## Download the disk image on a host
+
+For initial eMMC flashing, use `-t img` to download the compressed disk image on your host. Select a commit whose Sample SWU images job has passed. This selects `metadata-img.json`; the default package continues to download the SWU. The commands below verify the disk-image resource set on Ubuntu or macOS.
+
+```bash
+sima-cli neat install sdk/neat-minimal@develop:<commit> -t img \
+  --download-only --install-dir neat-minimal-img
+cd neat-minimal-img
+shasum -a 256 -c SHA256SUMS-img
+```
+
+Keep the `.img.gz` compressed. Download the matching SiMa TFTP archive separately and follow [Initial Board Flashing](palette-image-builder-flashing.md). Downloading the package does not flash the board.
+
 ## Custom kernel with WireGuard
 
 Neat Minimal includes a pinned custom Modalix kernel with `CONFIG_WIREGUARD=m` and the `wireguard-tools` package. This is part of the main example, alongside the pinned Neat inputs. Follow the [Neat Minimal build recipe](../palette-image-builder/examples/neat-minimal/README.md) to prepare the kernel source, build the kernel packages, and assemble the signed image. The source commits are recorded in `kernel-source.json`. On the DevKit, check `modinfo wireguard`, load it with `sudo modprobe wireguard`, and check `wg --version`. Peer keys, routes, and tunnel services require separate configuration; the image does not start a tunnel automatically.

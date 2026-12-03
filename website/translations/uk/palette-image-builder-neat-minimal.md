@@ -50,6 +50,19 @@ systemctl is-active simaai-sentinel
 
 Контейнерні перевірки не підтверджують фізичне завантаження, інференс чи оновлення. Власні образи описані в [рецепті Neat Minimal](../palette-image-builder/examples/neat-minimal/README.md).
 
+## Завантаження дискового образу на хості
+
+Для початкового прошивання eMMC завантажте стиснутий дисковий образ на хост із `-t img`. Виберіть коміт, для якого завдання Sample SWU images завершилося успішно. Цей параметр вибирає `metadata-img.json`; типовий пакет і далі завантажує SWU. Команди нижче перевіряють набір ресурсів дискового образу в Ubuntu або macOS.
+
+```bash
+sima-cli neat install sdk/neat-minimal@develop:<commit> -t img \
+  --download-only --install-dir neat-minimal-img
+cd neat-minimal-img
+shasum -a 256 -c SHA256SUMS-img
+```
+
+Залиште `.img.gz` стиснутим. Окремо завантажте сумісний архів TFTP від SiMa та дотримуйтеся [Початкового прошивання плати](palette-image-builder-flashing.md). Завантаження пакета не прошиває плату.
+
 ## Власне ядро з WireGuard
 
 Neat Minimal стандартно містить зафіксоване ядро Modalix із `CONFIG_WIREGUARD=m` і пакет `wireguard-tools` поряд із компонентами Neat. [Рецепт Neat Minimal](../palette-image-builder/examples/neat-minimal/README.md) пояснює підготовку джерел, збирання пакетів ядра й підписаного образу. Коміти записані в `kernel-source.json`. На DevKit виконайте `modinfo wireguard`, `sudo modprobe wireguard` і `wg --version`. Ключі вузлів, маршрути та служби налаштовуються окремо; тунель не запускається автоматично.
