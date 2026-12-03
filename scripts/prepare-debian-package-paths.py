@@ -52,6 +52,16 @@ def prepare(repository: Path, output: Path, suite: str, inventory: Path) -> None
             shutil.copyfile(repository / relative, destination)
 
     suite_dir = dists / suite
+    # A Release may advertise only compressed indexes, without a logical
+    # Packages entry. Materialize these too so every published form is rewritten.
+    for suffix, opener in ((".gz", gzip.open), (".xz", lzma.open), (".bz2", bz2.open)):
+        for compressed in suite_dir.rglob("Packages" + suffix):
+            if "by-hash" in compressed.relative_to(suite_dir).parts:
+                continue
+            index = compressed.with_name("Packages")
+            if not index.exists():
+                with opener(compressed, "rb") as source, index.open("wb") as destination:
+                    shutil.copyfileobj(source, destination)
     for index in suite_dir.rglob("Packages"):
         if "by-hash" in index.relative_to(suite_dir).parts:
             continue

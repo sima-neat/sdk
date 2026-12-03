@@ -179,11 +179,12 @@ key as S3 metadata. The next run uses that metadata as its authoritative change
 baseline, so a failure while updating the later convenience manifest cannot
 cause the following publication to compare against stale package state.
 
-apt-mirror2 may retrieve only compressed `Packages.gz` indexes. Before
-publication, the workflow reconstructs each logical `Packages` index and
-verifies its size and checksums against the upstream Release metadata. Both
-forms and every advertised by-hash algorithm are published so APT clients can
-discover and fetch the package index normally.
+apt-mirror2 may retrieve only compressed `Packages.gz`, `Packages.xz`, or
+`Packages.bz2` indexes. Before publication, the workflow reconstructs logical
+`Packages` indexes and verifies their size and checksums when advertised by the
+upstream Release metadata. Every supported compressed form is rewritten, even
+when Release advertises no uncompressed index. Advertised forms and by-hash
+algorithms are published so APT clients can fetch consistent package indexes.
 
 Because the destination `Release` is transformed to describe the binary-only
 mirror and enable by-hash, the upstream `InRelease` and `Release.gpg` signatures

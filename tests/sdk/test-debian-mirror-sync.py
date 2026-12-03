@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Exercise Agate publication with local substitutes for network services."""
 
+import bz2
 import gzip
+import lzma
 import hashlib
 import json
 import os
@@ -226,6 +228,47 @@ class MirrorSyncTest(unittest.TestCase):
         self.assertEqual((self.root / "s3/daily/dists/agate/Release").read_bytes(), daily)
         self.assertEqual(self.run_sync("--publish")["result"], "No change")
         self.assertTrue((self.root / "work/release/agate/repository").is_dir())
+
+    def test_compressed_only_indexes_rewrite_every_supported_format(self):
+        for suffix, compress, decompress in (
+            (".gz", lambda data: gzip.compress(data, mtime=0), gzip.decompress),
+            (".xz", lzma.compress, lzma.decompress),
+            (".bz2", bz2.compress, bz2.decompress),
+        ):
+            for advertise_logical in (True, False):
+                with self.subTest(suffix=suffix, advertise_logical=advertise_logical):
+                    # Fresh publication for each format and Release layout.
+                    self.setUp()
+                    suite = self.root / "fixture/dists/agate"
+                    original = suite / "non-free/binary-arm64/Packages.gz"
+                    data = gzip.decompress(original.read_bytes())
+                    original.unlink()
+                    index = original.with_name("Packages" + suffix)
+                    index.write_bytes(compress(data))
+                    release = "Codename: agate\nArchitectures: arm64\nComponents: non-free\nSHA256:\n"
+                    entries = [(index.name, index.read_bytes())]
+                    if advertise_logical:
+                        entries.append(("Packages", data))
+                    for name, content in entries:
+                        release += f" {hashlib.sha256(content).hexdigest()} {len(content)} non-free/binary-arm64/{name}\n"
+                    for name in ("Release", "InRelease"):
+                        (suite / name).write_text(release)
+                    self.run_sync("--publish")
+                    public = self.root / "s3/daily"
+                    index_name = f"non-free/binary-arm64/Packages{suffix}"
+                    release = (public / "dists/agate/Release").read_text()
+                    digest, size, _ = next(line.split() for line in release.splitlines()
+                                           if line.endswith(" " + index_name))
+                    by_hash = public / "dists/agate/non-free/binary-arm64/by-hash/SHA256" / digest
+                    content = by_hash.read_bytes()
+                    self.assertEqual(hashlib.sha256(content).hexdigest(), digest)
+                    self.assertEqual(len(content), int(size))
+                    rewritten = decompress(content).decode()
+                    filename = next(line.removeprefix("Filename: ") for line in rewritten.splitlines()
+                                    if line.startswith("Filename: "))
+                    self.assertTrue(filename.startswith("pool/sha256/"))
+                    self.assertEqual((public / filename).read_bytes(), b"test package")
+                    self.assertFalse((public / "pool/non-free/p/palette.deb").exists())
 
     def test_corrupt_upstream_package_still_blocks_publication(self):
         (self.root / "fixture/pool/non-free/p/palette.deb").write_bytes(b"bad checksum")

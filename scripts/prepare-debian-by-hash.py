@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import bz2
 import gzip
 import hashlib
+import lzma
 import os
 import re
 import shutil
@@ -48,7 +50,7 @@ def file_digests(path: Path, algorithms: set[str]) -> dict[str, str]:
 def materialize_uncompressed_package_indexes(
     suite_dir: Path, lines: list[str]
 ) -> int:
-    """Restore logical Packages indexes when only Packages.gz was mirrored."""
+    """Restore advertised logical Packages from any supported compressed form."""
     checksum_section: str | None = None
     materialized = 0
 
@@ -74,9 +76,14 @@ def materialize_uncompressed_package_indexes(
         if destination.is_file():
             continue
 
-        compressed_source = destination.with_name("Packages.gz")
-        if not compressed_source.is_file():
+        compressed_sources = [
+            (destination.with_name("Packages" + suffix), opener)
+            for suffix, opener in ((".gz", gzip.open), (".xz", lzma.open), (".bz2", bz2.open))
+            if destination.with_name("Packages" + suffix).is_file()
+        ]
+        if not compressed_sources:
             continue
+        compressed_source, opener = compressed_sources[0]
         if not SHA256_RE.fullmatch(expected_digest):
             raise ValueError(f"invalid SHA256 digest for {relative_text}")
         try:
@@ -88,7 +95,7 @@ def materialize_uncompressed_package_indexes(
 
         temporary = destination.with_name("Packages.tmp")
         try:
-            with gzip.open(compressed_source, "rb") as source, temporary.open(
+            with opener(compressed_source, "rb") as source, temporary.open(
                 "wb"
             ) as output:
                 shutil.copyfileobj(source, output)
