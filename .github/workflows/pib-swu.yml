@@ -135,7 +135,7 @@ jobs:
           fi
       - name: Publish Neat image package directly to Vulcan
         if: github.event_name != 'pull_request'
-        uses: sima-neat/.github/actions/vulcan-publish-artifacts@160fcae35c4f53e4ac1f5432bbbe837e9d388e57
+        uses: sima-neat/.github/actions/vulcan-publish-artifacts@f0f58fb365725fa28c6615adacfc4d2aa5c783fd
         # Resolve vars in the workflow; composites receive them through env.
         env:
           VULCAN_ARTIFACT_BUCKET: ${{ vars.VULCAN_ARTIFACT_BUCKET }}
