@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -29,8 +29,8 @@ def unpack(archive, target):
         if len(members) > 300_000 or sum(member.size for member in members) > 8 * 1024**3:
             raise ValueError('cache archive exceeds extraction limits')
         for member in members:
-            path = Path(member.name)
-            if (path.is_absolute() or '..' in path.parts or
+            path = PurePosixPath(member.name.replace("\\", "/"))
+            if (PureWindowsPath(member.name).drive or path.is_absolute() or '..' in path.parts or
                     not (member.isfile() or member.isdir())):
                 raise ValueError('unsafe cache archive member: ' + member.name)
         tar.extractall(target, members=members, filter='data')

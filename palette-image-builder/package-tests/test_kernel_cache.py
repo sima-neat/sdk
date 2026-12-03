@@ -85,6 +85,7 @@ class KernelCache(unittest.TestCase):
 
     def test_archive_rejects_traversal_and_links_before_extraction(self):
         for name, kind in [('../escape', tarfile.REGTYPE), ('/escape', tarfile.REGTYPE),
+                           ('C:/escape', tarfile.REGTYPE), ('..\\escape', tarfile.REGTYPE),
                            ('link', tarfile.SYMTYPE), ('hardlink', tarfile.LNKTYPE)]:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
