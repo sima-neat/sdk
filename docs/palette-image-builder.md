@@ -110,7 +110,7 @@ deployment artifacts, and signs and verifies the SWU (software update package). 
 | Artifact | Deployment purpose |
 |---|---|
 | Signed `.swu` | Update a running board |
-| `.img.gz` | Initial disk provisioning or recovery |
+| [`.img.gz`](palette-image-builder-flashing.md) | Initial disk provisioning or recovery |
 
 Prepare board access and establish trust in your CA before deployment. Follow the
 [board access](palette-image-builder-reference.md#board-access) and

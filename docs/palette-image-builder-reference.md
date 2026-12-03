@@ -328,6 +328,10 @@ chmod 600 overlay/root/.ssh/authorized_keys
 
 Root password authentication over SSH remains disabled, even when `PIB_CREDENTIALS` sets a root password. Each line authorizes one public key. After deploying the image, an authorized key can connect as `ssh root@<board-address>`. Existing boards may retain SSH configuration through their persistent overlay.
 
+## Initial flashing with netboot
+
+See [Initial Board Flashing](palette-image-builder-flashing.md) for preparing matching SiMa recovery files and flashing the PIB disk image.
+
 ## Installing an SWU
 
 These commands modify a board. Select the **signed** `.swu` and the intended

@@ -236,6 +236,10 @@ chmod 600 overlay/root/.ssh/authorized_keys
 
 `PIB_CREDENTIALS` で root パスワードを設定しても、SSH の root パスワード認証は無効です。1 行につき 1 公開鍵を許可します。展開後は許可済み鍵で `ssh root@<board-address>` を使用できます。既存ボードでは永続オーバーレイに SSH 設定が残る場合があります。
 
+## netboot による初回書き込み
+
+対応する SiMa 復旧ファイルの準備と PIB ディスクイメージの書き込みは、[ボードの初回書き込み](palette-image-builder-flashing.md)を参照してください。
+
 ## SWU をインストールする
 
 以下はボードを変更するコマンドです。**署名済み** `.swu` と対象ボードを明示的に選んでください。ボードは互換性のある SiMa/PIB eLxr イメージで動作し、sudo を使用できる `sima` の SSH アクセスが必要です。

@@ -26,19 +26,24 @@
       "position": 3
     },
     {
+      "source": "palette-image-builder-flashing.md",
+      "id": "pib-flashing",
+      "position": 4
+    },
+    {
       "source": "palette-image-builder-example.md",
       "id": "pib-example",
-      "position": 4
+      "position": 5
     },
     {
       "source": "palette-image-builder-neat-minimal.md",
       "id": "neat-minimal",
-      "position": 5
+      "position": 6
     },
     {
       "source": "palette-image-builder-reference.md",
       "id": "pib-reference",
-      "position": 6
+      "position": 7
     }
   ],
   "assets": [

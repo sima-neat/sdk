@@ -236,6 +236,10 @@ chmod 600 overlay/root/.ssh/authorized_keys
 
 即使 `PIB_CREDENTIALS` 設定了 root 密碼，SSH 的 root 密碼驗證仍停用。每行授權一把公開金鑰。部署後可使用核准的金鑰連線至 `ssh root@<board-address>`。既有板卡可能透過持久覆蓋層保留 SSH 設定。
 
+## 透過 netboot 初次燒錄
+
+相容 SiMa 復原檔案的準備與 PIB 磁碟映像檔燒錄方式，請參閱[開發板初次燒錄](palette-image-builder-flashing.md)。
+
 ## 安裝 SWU
 
 下列命令會修改開發板。請明確選擇**已簽署** `.swu` 與預期的板子。開發板須執行相容的 SiMa/PIB eLxr 映像，並提供 `sima` 的 SSH 與 sudo 存取。

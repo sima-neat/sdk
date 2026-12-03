@@ -235,6 +235,10 @@ chmod 600 overlay/root/.ssh/authorized_keys
 
 `PIB_CREDENTIALS`로 root 암호를 설정해도 SSH root 암호 인증은 비활성화됩니다. 한 줄에 공개 키 하나를 허용합니다. 배포 후 승인된 키로 `ssh root@<board-address>`에 연결합니다. 기존 보드는 영구 오버레이에 SSH 설정을 유지할 수 있습니다.
 
+## netboot로 최초 플래시
+
+호환 SiMa 복구 파일 준비 및 PIB 디스크 이미지 플래시는 [보드 최초 플래시](palette-image-builder-flashing.md)를 참조하세요.
+
 ## SWU 설치
 
 아래 명령은 보드를 변경합니다. **서명된** `.swu`와 의도한 보드를 명시적으로 선택하세요. 보드는 호환되는 SiMa/PIB eLxr 이미지를 실행하며 `sima` 계정의 SSH와 sudo 접근을 제공해야 합니다.

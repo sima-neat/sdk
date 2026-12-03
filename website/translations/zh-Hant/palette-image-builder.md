@@ -87,7 +87,7 @@ pib verify
 | 產物 | 部署用途 |
 |---|---|
 | 已簽署的 `.swu` | 更新運作中的板卡 |
-| `.img.gz` | 初始磁碟佈建或復原 |
+| [`.img.gz`](palette-image-builder-flashing.md) | 初始磁碟佈建或復原 |
 
 部署前請準備板卡存取方式並建立 CA 信任。遵循[板卡存取](palette-image-builder-reference.md#board-access)與 [SWU 安裝](palette-image-builder-reference.md#installing-an-swu)程序；建置成功不代表板卡已變更或通過驗證。
 

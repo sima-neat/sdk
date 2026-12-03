@@ -87,7 +87,7 @@ pib verify
 | 아티팩트 | 배포 목적 |
 |---|---|
 | 서명된 `.swu` | 실행 중인 보드 업데이트 |
-| `.img.gz` | 초기 디스크 프로비저닝 또는 복구 |
+| [`.img.gz`](palette-image-builder-flashing.md) | 초기 디스크 프로비저닝 또는 복구 |
 
 배포 전에 보드 접근과 CA 신뢰를 설정하세요. [보드 접근](palette-image-builder-reference.md#board-access) 및 [SWU 설치](palette-image-builder-reference.md#installing-an-swu) 절차를 따르세요. 빌드 성공만으로 보드가 변경되거나 검증되지는 않습니다.
 

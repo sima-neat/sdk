@@ -87,7 +87,7 @@ pib verify
 | 成果物 | デプロイ用途 |
 |---|---|
 | 署名済み `.swu` | 稼働中のボードの更新 |
-| `.img.gz` | ディスクの初期プロビジョニングや復旧 |
+| [`.img.gz`](palette-image-builder-flashing.md) | ディスクの初期プロビジョニングや復旧 |
 
 デプロイ前にボードへのアクセスと CA の信頼を設定します。[ボードへのアクセス](palette-image-builder-reference.md#board-access)と [SWU のインストール](palette-image-builder-reference.md#installing-an-swu)に従ってください。ビルド成功だけではボードの変更や動作確認は行われません。
 
