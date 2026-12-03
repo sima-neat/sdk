@@ -1,4 +1,4 @@
-"""Keep sample generation off SDK publication and bind it to the built image."""
+"""Gate SDK latest on SWU qualification without delaying container publication."""
 import importlib.util
 from pathlib import Path
 import unittest
@@ -28,11 +28,17 @@ def ancestors(jobs, name):
 
 
 class WorkflowDependencies(unittest.TestCase):
-    def test_sdk_promotion_does_not_wait_for_sample_images(self):
+    def test_sdk_latest_waits_for_sample_images_after_container_publication(self):
         jobs = workflow('docker-build.yml')['jobs']
         gate = ancestors(jobs, 'mark-vulcan-install-stub-latest')
         self.assertIn('palette-image-builder', gate)
-        self.assertNotIn('sample-images', gate)
+        self.assertIn('sample-images', gate)
+        self.assertIn('sample-images', jobs['mark-vulcan-install-stub-latest']['needs'])
+        # Keep the normal success condition: failures and cancellations must block latest.
+        self.assertEqual(jobs['mark-vulcan-install-stub-latest']['if'],
+                         "github.event_name != 'pull_request'")
+        self.assertNotIn('sample-images', ancestors(jobs, 'promote'))
+        self.assertNotIn('sample-images', ancestors(jobs, 'publish-vulcan-install-stub'))
         sample = jobs['sample-images']
         self.assertEqual(sample['needs'], 'palette-image-builder')
         self.assertEqual(sample['with']['image_resource'], '${{ needs.palette-image-builder.outputs.image_resource }}')

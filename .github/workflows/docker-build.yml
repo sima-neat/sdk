@@ -32,8 +32,8 @@ jobs:
     uses: ./.github/workflows/palette-image-builder.yml
     secrets: inherit
 
-  # SWU generation uses the already published PIB digest and is deliberately
-  # absent from the SDK promotion/latest-pointer dependency chain.
+  # SWU generation uses the already published PIB digest. Container publication
+  # stays independent; the shared SDK latest pointer waits for SWU qualification.
   sample-images:
     name: Sample SWU images
     if: github.event_name != 'pull_request'
@@ -850,10 +850,10 @@ jobs:
   mark-vulcan-install-stub-latest:
     name: Mark SDK install stub as latest
     if: github.event_name != 'pull_request'
-    # Publish the shared pointer only after both SDK and PIB build/test/publish
-    # chains succeed, including installation of the published PIB metadata.
-    # Sample SWUs publish independently and must not delay SDK availability.
-    needs: [publish-vulcan-install-stub, palette-image-builder]
+    # Advance the shared pointer only after SDK/PIB publication, PIB installer
+    # verification, and sample SWU qualification/publication all succeed.
+    # Failed or canceled sample builds leave the previous latest pointer intact.
+    needs: [publish-vulcan-install-stub, palette-image-builder, sample-images]
     uses: sima-neat/.github/.github/workflows/vulcan-update-latest-artifacts.yml@main
     with:
       aws_region: us-west-2

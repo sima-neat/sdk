@@ -235,12 +235,13 @@ GitHub artifact storage; only qualification logs and diagnostic metadata are
 retained there. CI does not build the generic
 `custom-image` SWU or run a full SWU build under x86-to-ARM emulation.
 
-SDK publication waits for the PIB installer, but does not wait for sample SWUs.
-The shared SDK `latest.tag` may therefore advance before the sample package is
-ready. For sample downloads, select the commit from a successful **Sample SWU
-images** job, as described in the [download guide](../docs/palette-image-builder.md#download-the-ci-sample-image).
-A failed sample build fails its workflow check without blocking SDK availability.
-The overall Actions run still includes the sample jobs.
+SDK and PIB containers publish before sample SWU generation. The shared SDK
+`latest.tag` advances only after SDK publication, PIB installer verification, and
+sample SWU qualification and publication all succeed. A failed or canceled sample
+build leaves the previous pointer intact; the new containers remain available by
+their published references. For sample downloads, select the commit from a
+successful **Sample SWU images** job, as described in the
+[download guide](../docs/palette-image-builder.md#download-the-ci-sample-image).
 
 Pull requests from forks qualify the Neat minimal SWU in the local ARM container
 job, without logging in or publishing. Both architectures still build the PIB
@@ -268,8 +269,8 @@ After GHCR promotion, the workflow publishes an installer and metadata through
 the existing Vulcan publisher with `artifact_folder: pib`. This creates
 `sdk/<ref>/<commit>/pib/metadata.json` without replacing the main SDK metadata or
 changing its root `latest.tag` itself. The SDK workflow advances that shared pointer
-only after PIB publication and install verification succeed, keeping the subfolder
-available at the selected SDK commit. The package references the unit-tested multi-platform
+only after PIB publication, install verification, and sample SWU qualification and
+publication succeed, keeping both subfolders available at the selected SDK commit. The package references the unit-tested multi-platform
 index by digest, so Docker selects the native image. Host installer tests run on
 Linux, macOS and Windows; post-publication jobs install the exact subfolder package
 on native Linux x86 and ARM and start `pib package --list` with the installed
