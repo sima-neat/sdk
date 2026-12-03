@@ -158,6 +158,16 @@ of this initial implementation.
 "Removed" means no longer referenced by the published APT indexes. Old package
 objects remain in the S3 pool during the initial rollout for safe rollback.
 
+Package downloads use `pool/sha256/<SHA256>/<original-basename>` paths. The
+publisher rewrites `Filename` in each Packages index and regenerates compressed
+indexes, Release checksums, and by-hash objects after upstream validation. This
+allows upstream to rebuild a package under the same version and filename without
+overwriting existing public objects. Original upstream paths and checksums stay
+in the inventory; reused filenames are reported as content changes. Existing
+clients need `apt update` to see the new indexes. An installed package with the
+same version is not automatically upgraded; use `apt install --reinstall` after
+updating if that rebuilt version is needed. Old pool objects remain available.
+
 Package objects and immutable `by-hash` indexes are uploaded before repository
 metadata. On the first publication, all ordinary index paths are also seeded,
 including the nested `binary-*/Release` files. The suite-level `Release` is
