@@ -75,6 +75,7 @@ if [[ "$example" == neat-minimal ]]; then
                 ccache --cleanup
                 ccache --show-stats
                 ccache --print-stats --format=json > /cache-statistics.json
+                find /cache -mindepth 1 -delete
                 cp -a /package/ccache/. /cache/
                 cp /cache-statistics.json /cache/statistics.json
                 chmod -R a+rX /cache'

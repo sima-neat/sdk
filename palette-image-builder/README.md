@@ -302,14 +302,14 @@ separate qualification. The templates retain those advanced workflows without
 claiming they passed this port's tests.
 
 The Neat Minimal SWU job restores kernel source and compiler results from S3 in
-the SDK artifact bucket's `_pib-cache/v1/` area, scoped by branch. Source keys
+the SDK artifact bucket's `<branch-key>/_pib-cache/v1/` area. Source keys
 include the pinned recipe; compiler keys also include the actual toolchain and
 package-builder inputs. Caches are disposable: misses or invalid archives trigger
 a clean build. Only source Git objects and ccache data are saved after successful
 qualification; signing keys, package build volumes, and signed images are excluded.
 PR events do not access this cache. Fresh signing and all qualification checks
 still run. Compiler cache size is capped at 2 GiB; each key overwrites its prior
-cache object, with bucket lifecycle/version retention otherwise unchanged. This
+cache object, with normal branch-artifact cleanup and bucket version retention unchanged. This
 reuses existing S3/KMS access and incurs cache storage and S3 request charges.
 The job logs `PIB_PHASE` durations, `PIB_S3_CACHE` transfers and ccache hit statistics
 for cold/warm comparisons.

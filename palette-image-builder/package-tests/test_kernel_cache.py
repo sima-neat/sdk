@@ -55,6 +55,8 @@ class KernelCache(unittest.TestCase):
                     objects[command[4].split('fixture/', 1)[1]] = (data, checksum)
                     return subprocess.CompletedProcess(command, 0)
                 key = command[command.index('--key') + 1]
+                if key not in objects:
+                    raise subprocess.CalledProcessError(1, command, stderr='NoSuchKey')
                 data, checksum = objects[key]
                 Path(command[-1]).write_bytes(data)
                 return subprocess.CompletedProcess(command, 0, json.dumps({'Metadata': {'sha256': checksum}}))
@@ -62,6 +64,7 @@ class KernelCache(unittest.TestCase):
             with patch.object(cache, 'run', side_effect=aws):
                 cache.transfer(args)
                 self.assertEqual(len(objects), 2)
+                self.assertTrue(all(k.startswith('sdk/test/_pib-cache/v1/') for k in objects))
                 for data, _ in objects.values():
                     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
                         names = tar.getnames()
@@ -75,6 +78,15 @@ class KernelCache(unittest.TestCase):
                 result = json.loads((args.root / 'restore.json').read_text())
                 self.assertEqual((result['source'], result['compiler']), ('hit', 'hit'))
                 self.assertEqual((args.root / 'compiler/object').read_bytes(), b'cached compilation')
+                # A cache from the first benchmark layout migrates on read.
+                import hashlib
+                old_prefix = 'sdk/_pib-cache/v1/' + hashlib.sha256(args.ref.encode()).hexdigest()
+                objects = {k.replace('sdk/test/_pib-cache/v1', old_prefix): value
+                           for k, value in objects.items()}
+                with patch.dict(os.environ, {'GITHUB_ENV': str(root / 'env')}):
+                    cache.transfer(args)
+                result = json.loads((args.root / 'restore.json').read_text())
+                self.assertEqual((result['source'], result['compiler']), ('hit', 'hit'))
                 # Damaged content cannot become a compiler-cache hit.
                 key = next(k for k in objects if '/compiler/' in k)
                 objects[key] = (b'corrupted', objects[key][1])
