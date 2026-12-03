@@ -520,7 +520,7 @@ async function getDevKitSyncState() {
     };
   }
 
-  if (!await canPingHost(host) || !await canSshHost(host, config.user, config.port)) {
+  if (!await canSshHost(host, config.user, config.port)) {
     return {
       host,
       user: config.user,
@@ -540,7 +540,8 @@ async function getDevKitSyncState() {
     online: true,
     buttonLabel: "SSH to DevKit",
     status: "DevKit online, click to SSH to the DevKit",
-    detail: "",
+    // Ping is diagnostic only; SSH reachability decides whether the action is enabled.
+    detail: await canPingHost(host) ? "" : "(ICMP blocked; SSH reachable)",
     disabled: false
   };
 }
