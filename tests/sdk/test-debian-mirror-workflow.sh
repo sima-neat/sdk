@@ -13,6 +13,7 @@ bash -n "${apt_mirror2_installer}"
 python3 -m py_compile "${repo_root}/scripts/validate-debian-mirror.py"
 python3 -m py_compile "${repo_root}/scripts/compare-debian-mirror-inventories.py"
 python3 -m py_compile "${repo_root}/scripts/prepare-debian-by-hash.py"
+python3 -m py_compile "${repo_root}/scripts/prepare-debian-package-paths.py"
 python3 -m py_compile "${repo_root}/scripts/collect-debian-mirror-summary.py"
 python3 -m py_compile "${repo_root}/scripts/generate-debian-mirror-summary.py"
 python3 -m py_compile "${repo_root}/scripts/post-debian-mirror-summary.py"
@@ -72,7 +73,7 @@ fi
 grep -Fq 'Added package files:' "${sync_script}"
 grep -Fq 'Removed from package indexes:' "${sync_script}"
 grep -Fq 'Package version changes:' "${sync_script}"
-grep -Fq 'pool filename(s) with different content; refusing publication' "${sync_script}"
+grep -Fq 'pool filename(s) with different content; publishing digest-specific paths' "${sync_script}"
 # shellcheck disable=SC2016
 grep -Fq '.mirror/agate/inventories/${source_digest}.json' "${sync_script}"
 # shellcheck disable=SC2016
@@ -88,7 +89,7 @@ grep -Fq 'window-hours must be between 1 and 72' "${repo_root}/scripts/collect-d
 # These grep patterns intentionally match literal shell expressions in the
 # implementation rather than expanding them in this test process.
 # shellcheck disable=SC2016
-pool_upload_line="$(grep -nF 's3 sync "${REPOSITORY}/pool/' "${sync_script}" | cut -d: -f1)"
+pool_upload_line="$(grep -nF 's3 sync "${PUBLISH_REPOSITORY}/pool/' "${sync_script}" | cut -d: -f1)"
 # shellcheck disable=SC2016
 by_hash_upload_line="$(grep -nF 's3 sync "${PUBLISH_DISTS}/' "${sync_script}" | head -n 1 | cut -d: -f1)"
 # shellcheck disable=SC2016
