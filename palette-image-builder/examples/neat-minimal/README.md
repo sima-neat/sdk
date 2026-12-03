@@ -49,7 +49,7 @@ own images. The project is `base: minimal` and does not select a desktop flavor.
 
 ## 2. Build the custom kernel
 
-`prepare-kernel.py` creates a complete bare Git repository from the pinned source
+`prepare-kernel.py` creates a self-contained bare Git repository from the pinned source
 and commits only `CONFIG_WIREGUARD=m` in the Modalix defconfig. Its output commit
 is reproducible. A bare repository avoids case-only filename collisions on
 macOS and can be mounted read-only by the normal PIB launcher.
@@ -62,9 +62,12 @@ pib doctor
 pib package -p linux
 ```
 
-The first clone downloads the full repository. Optionally pass
-`--source /path/to/a/complete/kernel/clone` to reuse existing objects; the selected
-commit still comes from `kernel.json`. Existing destinations are refused.
+The helper fetches only the commit pinned in `kernel.json` and its full file tree,
+without earlier history or unrelated branches and tags. Git progress is shown in
+CI logs. The shallow repository has all objects needed for the build and does not
+need network access to retrieve missing files. Optionally pass
+`--source /path/to/a/kernel/clone` to fetch from an existing local repository
+instead of the network. Existing destinations are refused.
 
 The helper writes `overlay/usr/share/pib-example/kernel-source.json` with the
 upstream and resulting custom commits. Keep it with the image manifest; it is

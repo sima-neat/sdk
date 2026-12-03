@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Create a complete bare kernel repository with the example's committed config change.
+"""Create a self-contained bare kernel repository with the example's config change.
 
 No working-tree checkout: works on case-insensitive macOS filesystems too.
-An existing complete clone can seed --source to avoid another network download.
+Fetch only the pinned commit and its full tree, without downloading its history.
+An existing clone can seed --source to avoid another network download.
 """
 import argparse
 import json
@@ -23,13 +24,17 @@ def prepare(destination, source=None, recipe=RECIPE):
     source = source or spec['repository']
     if not Path(source).is_dir() and not re.fullmatch(r'https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+', source):
         raise ValueError('source must be a local repository or a public HTTPS URL without credentials')
-    subprocess.run(['git', 'clone', '--bare', source, str(destination)], check=True)
+    base = spec['commit']
+    # Keep every tree/blob needed offline by sbp, but none of the kernel history.
+    # Fetch by object ID so a moving default branch cannot change the input.
+    subprocess.run(['git', 'init', '--bare', str(destination)], check=True)
+    subprocess.run(['git', '-C', str(destination), 'fetch', '--depth=1', '--no-tags',
+                    '--progress', source, base], check=True)
 
     def git(*args, data=None, env=None):
         return subprocess.run(['git', '-C', str(destination), *args], input=data,
                               capture_output=True, text=True, check=True, env=env).stdout.strip()
 
-    base = spec['commit']
     git('cat-file', '-e', base + '^{commit}')
     text = subprocess.check_output(['git', '-C', str(destination), 'show', f"{base}:{spec['config']}"], text=True)
     symbol, value = spec['symbol'], spec['value']
@@ -60,7 +65,7 @@ def prepare(destination, source=None, recipe=RECIPE):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
-    parser.add_argument('--source', help='optional existing complete kernel clone, or public HTTPS repository')
+    parser.add_argument('--source', help='optional existing kernel clone, or public HTTPS repository')
     parser.add_argument('--record', type=Path, default=Path('overlay/usr/share/pib-example/kernel-source.json'))
     args = parser.parse_args()
     if not Path('image.yaml').is_file():
