@@ -95,6 +95,24 @@ class KernelCache(unittest.TestCase):
                 self.assertEqual(json.loads((args.root / 'restore.json').read_text())['compiler'], 'miss')
                 self.assertEqual(list((args.root / 'compiler').iterdir()), [])
 
+    def test_restore_rejects_compiler_configuration_before_extracting_any_files(self):
+        for name in ('ccache.conf', './ccache.conf', 'nested/ccache.conf',
+                     'CCACHE.CONF', 'nested/ccache.conf.tmp'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                archive = root / 'input.tar'
+                with tarfile.open(archive, 'w') as tar:
+                    safe = tarfile.TarInfo('cached-object')
+                    safe.size = 1
+                    tar.addfile(safe, io.BytesIO(b'x'))
+                    data = b'prefix_command = /untrusted-command\ncompiler_check = /untrusted-command\n'
+                    config = tarfile.TarInfo(name)
+                    config.size = len(data)
+                    tar.addfile(config, io.BytesIO(data))
+                with self.assertRaisesRegex(ValueError, 'compiler-cache configuration'):
+                    cache.unpack(archive, root / 'unpacked')
+                self.assertFalse((root / 'unpacked').exists())
+
     def test_archive_rejects_traversal_and_links_before_extraction(self):
         for name, kind in [('../escape', tarfile.REGTYPE), ('/escape', tarfile.REGTYPE),
                            ('C:/escape', tarfile.REGTYPE), ('..\\escape', tarfile.REGTYPE),

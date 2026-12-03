@@ -31,6 +31,8 @@ def unpack(archive, target):
             raise ValueError('cache archive exceeds extraction limits')
         for member in members:
             path = PurePosixPath(member.name.replace("\\", "/"))
+            if path.name.casefold() in {'ccache.conf', 'ccache.conf.tmp'}:
+                raise ValueError('cache archive contains compiler-cache configuration')
             if (PureWindowsPath(member.name).drive or path.is_absolute() or '..' in path.parts or
                     not (member.isfile() or member.isdir())):
                 raise ValueError('unsafe cache archive member: ' + member.name)
