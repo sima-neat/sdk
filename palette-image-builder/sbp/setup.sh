@@ -35,6 +35,7 @@ export REPO_PULL=http://localhost/deb/custom   # only what sbp built: a missing 
 export DAILY_MIRROR=http://localhost/pib-no-daily-mirror
 export KEY_PATH=/usr/share/keyrings/simaai-public.gpg
 export GIT_CACHE_BYPASS=1                      # else sbp keeps a full extra copy of each clone
+export CCACHE_SLOPPINESS=""                    # strict inputs, including time macros
 export CCACHE_MAXSIZE="${PIB_CCACHE_SIZE:-5G}" # ccache on the volume
 export PYTHONDONTWRITEBYTECODE=1
 # Who built it, in the packages and the kernel's version string: not this container's name.

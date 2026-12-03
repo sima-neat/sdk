@@ -22,8 +22,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  cache-config:
+    if: github.event_name != 'pull_request'
+    uses: sima-neat/.github/.github/workflows/vulcan-resolve-config.yml@74e93df9c30d330447bd870deeceaa1585415261
+    with:
+      vulcan_env: ${{ vars.VULCAN_ENV || 'production' }}
+    permissions:
+      contents: read
+      id-token: write
+
   qualify:
     name: Qualify neat-minimal on aarch64
+    needs: cache-config
+    if: always() && (needs.cache-config.result == 'success' || github.event_name == 'pull_request')
     environment: ${{ vars.VULCAN_ENV || 'production' }}
     runs-on: [self-hosted, linux, arm64, "vulcan-${{ vars.VULCAN_ENV || 'production' }}", ubuntu, default]
     timeout-minutes: 120
@@ -70,6 +81,29 @@ jobs:
           docker run --rm --network none --entrypoint python3 "$image" -c \
             'import json; from pathlib import Path; expected=json.loads(Path("/usr/share/pib/examples/neat-minimal/versions.json").read_text())["platform"]; assert Path("/etc/pib-release").read_text().strip() == expected; assert json.loads(Path("/usr/share/pib/sbp/sources.json").read_text())["release"] == expected'
           echo "PIB_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Configure S3 build-cache credentials
+        if: github.event_name != 'pull_request'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ needs.cache-config.outputs.artifact_publisher_role_arn }}
+          aws-region: ${{ needs.cache-config.outputs.aws_region }}
+          unset-current-credentials: true
+      - name: Restore kernel source and compiler cache from S3
+        if: github.event_name != 'pull_request'
+        env:
+          CACHE_BUCKET: ${{ needs.cache-config.outputs.artifact_bucket }}
+          CACHE_NAMESPACE: ${{ needs.cache-config.outputs.artifact_namespace }}
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/pib-kernel-cache"
+          mkdir -p "$cache"
+          docker run --rm --entrypoint bash "$PIB_IMAGE" -ceu 'gcc --version; ccache --version; dpkg-query -W gcc gcc-14 binutils libc6-dev' > "$cache/identity"
+          cat palette-image-builder/deps/artifacts.json palette-image-builder/sbp/sources.json palette-image-builder/sbp/setup.sh palette-image-builder/pib/pib/sbp.py >> "$cache/identity"
+          echo "PIB_S3_CACHE=$cache" >> "$GITHUB_ENV"
+          python3 palette-image-builder/ci/kernel_cache.py restore \
+            --root "$cache" --recipe palette-image-builder/examples/neat-minimal/kernel.json \
+            --identity "$cache/identity" --bucket "$CACHE_BUCKET" \
+            --namespace "$CACHE_NAMESPACE" --ref "$GITHUB_REF"
       - name: Restore verified Debian downloads
         uses: actions/cache/restore@v4
         with:
@@ -121,6 +155,17 @@ jobs:
           artifact_folder: neat-minimal
           artifact_glob: "**/*"
           min_artifact_count: 12
+      - name: Save qualified kernel source and compiler cache to S3
+        if: success() && github.event_name != 'pull_request'
+        env:
+          CACHE_BUCKET: ${{ needs.cache-config.outputs.artifact_bucket }}
+          CACHE_NAMESPACE: ${{ needs.cache-config.outputs.artifact_namespace }}
+          CACHE_KMS_KEY: ${{ needs.cache-config.outputs.artifact_kms_key_id }}
+        run: |
+          python3 palette-image-builder/ci/kernel_cache.py save \
+            --root "$PIB_S3_CACHE" --recipe palette-image-builder/examples/neat-minimal/kernel.json \
+            --identity "$PIB_S3_CACHE/identity" --bucket "$CACHE_BUCKET" \
+            --namespace "$CACHE_NAMESPACE" --ref "$GITHUB_REF" --kms-key "$CACHE_KMS_KEY"
       - name: Identify qualified package-cache contents
         id: deb-cache-content
         env:
@@ -167,6 +212,9 @@ jobs:
           path: |
             ${{ runner.temp }}/pib-swu.log
             ${{ runner.temp }}/pib-swu/workspace/configs/images/mmdebstrap.log
+            ${{ runner.temp }}/pib-kernel-cache/restore.json
+            ${{ runner.temp }}/pib-kernel-cache/save.json
+            ${{ runner.temp }}/pib-kernel-cache/compiler/statistics.json
             ${{ runner.temp }}/pib-swu/workspace/image.yaml
             ${{ runner.temp }}/pib-swu/workspace/out/*.manifest.json
             ${{ runner.temp }}/pib-swu/workspace/out/*.cdx.json
