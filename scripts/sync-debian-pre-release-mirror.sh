@@ -96,7 +96,8 @@ PREVIOUS_PUBLICATION_JSON="${TEMP_DIR}/previous-publication.json"
 PUBLISHED_RELEASE_HEAD_JSON="${TEMP_DIR}/published-release-head.json"
 CHANGES_JSON="${TEMP_DIR}/changes.json"
 PUBLICATION_JSON="${TEMP_DIR}/publication.json"
-PUBLISH_DISTS="${TEMP_DIR}/publish-dists"
+PUBLISH_REPOSITORY="${TEMP_DIR}/publish-repository"
+PUBLISH_DISTS="${PUBLISH_REPOSITORY}/dists"
 APT_MIRROR2_CONFIG="${TEMP_DIR}/apt-mirror2.list"
 
 write_no_change_report() {
@@ -208,13 +209,11 @@ python3 "${SCRIPT_DIR}/validate-debian-mirror.py" \
   --architectures "${ARCHITECTURES}" \
   --output "${VALIDATION_JSON}"
 
-# Publish a transformed unsigned Release with Acquire-By-Hash enabled. The
-# upstream signature cannot be retained because --nosource removes source
-# indexes and the Release file must describe only the mirrored content.
-cp -a "${REPOSITORY}/dists" "${PUBLISH_DISTS}"
-python3 "${SCRIPT_DIR}/prepare-debian-by-hash.py" \
-  "${PUBLISH_DISTS}" \
-  --suite "${SUITE}"
+# Publish packages at digest-specific paths so upstream filename reuse cannot
+# overwrite objects referenced by an older Release or held in CDN caches.
+python3 "${SCRIPT_DIR}/prepare-debian-package-paths.py" \
+  "${REPOSITORY}" "${PUBLISH_REPOSITORY}" \
+  --suite "${SUITE}" --inventory "${VALIDATION_JSON}"
 
 jq '{schema_version: 1, packages: .packages}' \
   "${VALIDATION_JSON}" >"${CURRENT_INVENTORY_JSON}"
@@ -240,11 +239,10 @@ added_count="$(jq -r '.counts.added_files' "${CHANGES_JSON}")"
 removed_count="$(jq -r '.counts.removed_files' "${CHANGES_JSON}")"
 version_change_count="$(jq -r '.counts.version_changes' "${CHANGES_JSON}")"
 reused_file_content_count="$(jq -r '.counts.reused_file_content' "${CHANGES_JSON}")"
-if [[ "${PUBLISH}" == true && "${reused_file_content_count}" -gt 0 ]]; then
-  echo "Upstream reused ${reused_file_content_count} pool filename(s) with different content; refusing publication" >&2
+if [[ "${reused_file_content_count}" -gt 0 ]]; then
+  echo "Upstream reused ${reused_file_content_count} pool filename(s) with different content; publishing digest-specific paths" >&2
   jq -r '.reused_file_content[] | "- \(.filename): \(.previous_sha256) -> \(.current_sha256)"' \
     "${CHANGES_JSON}" >&2
-  exit 1
 fi
 inventory_key="${CHANNEL}/.mirror/agate/inventories/${source_digest}.json"
 changes_key="${CHANNEL}/.mirror/agate/changes/${source_digest}.json"
@@ -301,7 +299,7 @@ if [[ "${PUBLISH}" == true ]]; then
 
   # Package objects are immutable and must be available before any metadata
   # that references them becomes visible to APT clients.
-  aws s3 sync "${REPOSITORY}/pool/" "s3://${BUCKET}/${CHANNEL}/pool/" \
+  aws s3 sync "${PUBLISH_REPOSITORY}/pool/" "s3://${BUCKET}/${CHANNEL}/pool/" \
     "${s3_common[@]}" --cache-control 'public,max-age=31536000,immutable'
 
   # Upload immutable index objects before the Release file that advertises
