@@ -229,7 +229,10 @@ GitHub-hosted ARM64 job builds and qualifies `neat-minimal`. It pulls the publis
 container and verifies that its revision matches the source commit, then adds only
 the example's platform configuration. SWU generation does not rebuild the PIB
 engine. Signed payload, pinned versions, credentials, and SSH checks must pass
-before the Neat SWU package is published to Vulcan. CI does not build the generic
+before the Neat image package is published directly from that same ARM64 runner
+to Vulcan/S3 through the shared publisher action. Release files do not pass through
+GitHub artifact storage; only qualification logs and diagnostic metadata are
+retained there. CI does not build the generic
 `custom-image` SWU or run a full SWU build under x86-to-ARM emulation.
 
 SDK publication waits for the PIB installer, but does not wait for sample SWUs.

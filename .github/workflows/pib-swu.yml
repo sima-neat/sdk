@@ -30,6 +30,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      id-token: write
     env:
       PIB_EXAMPLE: neat-minimal
       PIB_SMOKE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-aarch64-neat-minimal
@@ -98,14 +99,16 @@ jobs:
             bash palette-image-builder/ci/cleanup-signing-material.sh \
               --owner "$PIB_SMOKE_OWNER" "$PIB_TEST_OUTPUT"
           fi
-      - name: Upload public Neat image package
+      - name: Publish Neat image package directly to Vulcan
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
+        uses: sima-neat/.github/actions/vulcan-publish-artifacts@2eb437ba804483243c02e6f8ab90ff0d6bcabc60
         with:
-          name: sdk-neat-minimal
-          path: ${{ runner.temp }}/pib-swu-package/
-          if-no-files-found: error
-          retention-days: 7
+          aws_region: us-west-2
+          environment_name: ${{ vars.VULCAN_ENV || 'production' }}
+          local_path: ${{ runner.temp }}/pib-swu-package
+          artifact_folder: neat-minimal
+          artifact_glob: "**/*"
+          min_artifact_count: 12
       - name: Identify qualified package-cache contents
         id: deb-cache-content
         env:
@@ -156,20 +159,3 @@ jobs:
             ${{ runner.temp }}/pib-swu/workspace/out/*.manifest.json
             ${{ runner.temp }}/pib-swu/workspace/out/*.cdx.json
             ${{ runner.temp }}/pib-swu/workspace/out/SHA256SUMS
-
-  publish-swu-package:
-    name: Publish Neat SWU, disk image and matching CA to Vulcan
-    if: github.event_name != 'pull_request'
-    needs: qualify
-    permissions:
-      contents: read
-      actions: write
-      id-token: write
-    uses: sima-neat/.github/.github/workflows/vulcan-publish-artifacts.yml@main
-    with:
-      aws_region: us-west-2
-      environment_name: ${{ vars.VULCAN_ENV || 'production' }}
-      artifact_pattern: sdk-neat-minimal
-      artifact_folder: neat-minimal
-      artifact_glob: "**/*"
-      min_artifact_count: 12
