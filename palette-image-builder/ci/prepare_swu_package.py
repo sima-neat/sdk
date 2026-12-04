@@ -80,7 +80,7 @@ def prepare(workspace, output, source_sha):
         'installation': {'script': '', 'post-message':
             f'On the DevKit, download {swu.name} and ca.crt from this same build.\n'
             f'On the DevKit: sudo sima-cli update {swu.name} --signing-cert ca.crt --reboot\n'
-            'Development image login: sima / edgeai; root is password-locked.\n'
+            'Development image logins: sima / edgeai (console/SSH); root / root (console only).\n'
             'Run locally on a compatible DevKit; this update flow does not require SSH.\n'
             'The CA is unique to this development build; production update trust must be provisioned independently.\n'},
     }
