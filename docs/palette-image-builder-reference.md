@@ -56,7 +56,7 @@ Set these optional variables in the host shell that runs `pib`. File paths must 
 | `PIB_KERNEL_URL`, `PIB_KERNEL_REF` | `pib package` | Kernel repository (an https URL without credentials) and branch or commit to build on every run. `--kernel-url` and `--kernel-ref` override them for one run. |
 | `PIB_KERNEL_SRC` | `pib package` | Git repository on the host, a checkout or a bare repository, holding your kernel; mounted read-only. Use it for a private repository or commits not pushed anywhere. |
 | `PIB_PKGBUILD_SRC` | `pib package` | Checkout holding the package-building tools (`pkgbuild/`) and package configurations (`configs/packages/`), used instead of the ones in the PIB image. Only those two directories are mounted, read-only. |
-| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | Parallel compile jobs; compiler cache size (default `5G`); Docker volume for the package build work tree, package repository and cache (default `pib-package-<uid>`). |
+| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | Parallel compile jobs; compiler cache size (default `5G`); Docker volume for the package build work tree, package repository and cache (default `pib-package-<uid>`; ATF builds use `<volume>-atf`). |
 
 ## Commands
 
@@ -98,7 +98,7 @@ workspace mounts, and explicitly selected external files. `build`, `doctor`,
 `clean`, and the interactive shell use privileged device access; signing,
 verification, key generation, and project creation do not need it. `pib package`
 runs unprivileged and sees the project read-only, except `custom-debs/`; of
-`keys/` it sees only the kernel FIT key pair.
+`keys/` it sees only the kernel FIT key pair, and `rot-key.pem` when it builds ATF.
 
 ## Build outputs
 
@@ -203,9 +203,47 @@ packages with that identity externally, and use `pib verify-debs` before buildin
 Kernel packages are special: keep the release's existing kernel package name,
 found in `configs/images/image-params.yaml`. PIB selects that kernel automatically;
 it must be the only installed kernel. `pib package` builds such packages from SiMa's
-kernel source or yours; see [Building the kernel](#building-the-kernel). Local
-tRoot, ATF (Arm Trusted Firmware), and U-Boot replacement packages are rejected. The packaged U-Boot must
-match the one embedded in `fip.bin`.
+kernel source or yours; see [Building the kernel](#building-the-kernel).
+
+### Your own boot firmware
+
+You can boot U-Boot and ATF (Arm Trusted Firmware) built with your own keys:
+put prebuilt `u-boot-<target>` and `atf-<target>` packages in `custom-debs/` and
+sign them with `pib sign-debs` like any custom package, or build them with
+`pib package` (below).
+
+- A custom U-Boot needs a custom ATF built with it: the board runs the U-Boot
+  inside ATF's `fip.bin`, and the image's `/boot/u-boot.bin` must be that copy.
+- tRoot always comes from SiMa.ai's repo; a custom tRoot package is refused.
+- `securepalette` takes them too, but SiMa.ai's secure tRoot boots only a `fip.bin`
+  signed with the ROT key it anchors (`/boot/secure/rotpk.hash`): build ATF with
+  that key as `keys/rot-key.pem`. `pib build` refuses a `fip.bin` signed with another.
+
+#### Building U-Boot and ATF
+
+`pib package` builds U-Boot with your FIT key, and ATF with your ROT key. ATF's
+`fip.bin` carries U-Boot as BL33, so `-p atf` builds U-Boot first in the same run.
+ATF cannot share a run with the kernel or its modules, whose source is not pinned:
+only an ATF run sees `rot-key.pem`, and it runs on a Docker volume of its own,
+`<volume>-atf` (`PIB_PACKAGE_VOLUME=<volume>-atf pib package --list` shows its state).
+They build the Release 3.0 commits of `https://github.com/SiMa-ai/sima-ai-uboot.git`
+and `https://github.com/SiMa-ai/soc-simaai-atf.git`, pinned by `commit-id` in their
+recipes (next to the kernel's in the package configurations), not the moving
+`master`: the code that sees your keys is the code that was reviewed. The build needs:
+
+| What | Where |
+|---|---|
+| `fit-signing.key`, `fit-signing.crt` (`pib keys fit`) | `<workspace>/keys/`; U-Boot carries the public key |
+| `rot-key.pem`, an unencrypted ECDSA P-384 private key (ATF) | `<workspace>/keys/`; it signs `fip.bin` |
+
+```bash
+pib keys fit
+openssl ecparam -name secp384r1 -genkey -noout -out keys/rot-key.pem
+pib package -p linux
+pib package -p atf
+```
+
+The `.deb`s land in `custom-debs/`.
 
 Custom `swu.description` and `swu.script` overrides can replace the update
 instructions. Copy the release defaults from `configs/images/files/` first.
@@ -221,10 +259,12 @@ CA/leaf keys used for development are distinct from `--dev` mode.
 
 `pib package` builds the Modalix kernel from SiMa's public kernel source or your
 own and puts the kernel's Debian packages in
-`custom-debs/`. For palette projects it also rebuilds the kernel-module packages
-palette images carry, smifb and lttng-modules, for that kernel. The PIB image
-includes the ARM64 cross toolchain these builds use, which makes the image about
-0.6 GB larger.
+`custom-debs/`. For palette and securepalette projects it also rebuilds the
+kernel-module packages palette images carry, smifb and lttng-modules, for that
+kernel. For `securepalette`, also run `pib package -p atf` with the same FIT key:
+its U-Boot must require the kernel's FIT key. The
+PIB image includes the ARM64 cross toolchain these builds use, which makes the
+image about 0.6 GB larger.
 
 ```bash
 pib keys fit

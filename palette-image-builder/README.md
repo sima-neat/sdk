@@ -99,8 +99,11 @@ from scratch whenever its source, its sbp recipe (its directory under
 `configs/packages/`) or, for the kernel, the FIT key changes. A different sbp
 alone (a newer image, or `PIB_PKGBUILD_SRC`) rebuilds nothing: `-t clean+`
 rebuilds the kernel with it, and the module packages follow the new kernel.
-securepalette is refused: its images check the kernel FIT against SiMa.ai's
-U-Boot key. `pib package --help` lists the options, and `pib package --list`
+For securepalette, then run `-p atf` with the same FIT key: its U-Boot must require
+the kernel's FIT key, and ATF must be signed with the ROT key the secure tRoot anchors.
+ATF builds in a run of its own, on its own volume (`<volume>-atf`): the kernel build
+never sees `rot-key.pem`.
+`pib package --help` lists the options, and `pib package --list`
 sbp's packages and their build state.
 
 The kernel source is yours to choose; sbp builds it with SiMa.ai's recipe
@@ -150,7 +153,8 @@ unprivileged and only after that set-up (it refuses to run inside `pib shell`), 
 it builds code fetched from the network as root inside its container, so the
 launcher shows it the workspace read-only except `custom-debs/`, and of `keys/`
 only the kernel FIT key pair
-(`keys/fit-signing.{key,crt}`, made once by `pib keys fit`). sbp's work tree,
+(`keys/fit-signing.{key,crt}`, made once by `pib keys fit`), plus `rot-key.pem`
+when it builds ATF. sbp's work tree,
 local repo and ccache live in the Docker volume `pib-package-<uid>`
 (`PIB_PACKAGE_VOLUME`).
 
@@ -170,7 +174,7 @@ or `PIB_KERNEL_SRC`, never from the URL in the sbp tree's own kernel config
 kernel named with `--kernel-url https://bitbucket.org/sima-ai/<name>.git`: a
 directory of bare mirrors (`<name>.git`) made on the host, mounted read-only, into
 which every Bitbucket URL is rewritten, so no credential enters the container.
-GitHub URLs are never rewritten. `pib package` checks a source before sbp clones
+Any mirror also serves the `.git` URL it was cloned from, such as a GitHub one. `pib package` checks a source before sbp clones
 anything: a branch and its tip are read from the mirror, so refresh it first
 (`git -C <mirror> remote update`); a commit must be in it.
 
@@ -196,7 +200,7 @@ workspace's `custom-debs/`. PIB's image pins make it win over SiMa.ai's
 on 3-4 jobs and 6-8 GB on the volume (`PIB_PACKAGE_JOBS` sets the jobs; by default
 fewer when memory is short; `PIB_CCACHE_SIZE`, default 5G, bounds ccache). CI
 starts `pib package` and lists the image's sbp packages, then builds stand-ins for
-the kernel and smifb with that sbp, but no real kernel.
+the kernel, smifb, U-Boot and ATF with that sbp, but no real kernel.
 
 ## CI and GHCR naming
 
@@ -208,11 +212,12 @@ combines the tested architecture digests into a multi-platform image.
 Each container build must also start `pib package --list` through the launcher; that runs the container
 set-up (`sbp/setup.sh`) and must list the packages with the image's own sbp
 (`ci/check-sbp-start.py`). With that sbp, `pib package` then builds
-stand-ins for the kernel and smifb, recipes shaped like the real ones and sources that
-build in seconds (`ci/check-sbp-build.py`, `ci/sbp-fixture/`), and the check reads what
-reaches `custom-debs/`: the kernel packages' numbering, a module built against the
-stand-in kernel's headers from sbp's repo, a rebuild skipped when nothing changed,
-and a failed build. No real kernel is built.
+stand-ins for the kernel, smifb, U-Boot and ATF, recipes shaped like the real ones and
+sources that build in seconds (`ci/check-sbp-build.py`, `ci/sbp-fixture/`), and the check
+reads what reaches `custom-debs/`: the kernel packages' numbering, a module built against
+the stand-in kernel's headers from sbp's repo, a rebuild skipped when nothing changed, a
+failed build, and an ATF `fip.bin` that packs the U-Boot built before it and is signed
+with the workspace's keys. No real kernel is built.
 
 After PIB publication and installer verification, the SDK workflow calls
 `.github/workflows/pib-swu.yml` with the immutable container digest. A single

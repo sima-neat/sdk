@@ -1,0 +1,18 @@
+Source: atf-modalix
+Section: embedded
+Priority: optional
+Maintainer: pib package CI <pib-package@localhost>
+Build-Depends:
+# Host deps
+ debhelper-compat (= 13),
+ openssl,
+# Target deps
+ optee-os-modalix,
+ u-boot-modalix,
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: atf-modalix
+Architecture: arm64
+Description: ATF stand-in for CI's real-sbp build of pib package
+ A fip.bin packing OP-TEE and U-Boot from the sysroot, signed with ROT_KEY.
