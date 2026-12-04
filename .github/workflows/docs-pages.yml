@@ -125,8 +125,8 @@ jobs:
     # No GitHub environment: the OIDC subject is the exact develop branch ref.
     env:
       AWS_REGION: ${{ needs.resolve-staging.outputs.aws_region }}
-      DOCS_BUCKET: ${{ needs.resolve-staging.outputs.docs_bucket }}
-      DOCS_KMS_KEY: ${{ needs.resolve-staging.outputs.docs_kms_key_id }}
+      DOCS_BUCKET: sima-neat-sys-builder-docs-staging
+      DOCS_KMS_KEY: alias/sima-neat-sys-builder-docs-staging
       DISTRIBUTION_ID: ${{ needs.resolve-staging.outputs.sysdoc_cloudfront_distribution_id }}
     steps:
       - name: Check publication is still current
@@ -151,7 +151,7 @@ jobs:
         if: steps.current.outputs.publish == 'true'
         run: |
           set -euo pipefail
-          test "$DOCS_BUCKET" = 'sima-neat-docs-staging'
+          test "$DOCS_BUCKET" = 'sima-neat-sys-builder-docs-staging'
           test -n "$DOCS_KMS_KEY"
           test -n "$DISTRIBUTION_ID"
           test -f preview-site/index.html

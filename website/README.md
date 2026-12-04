@@ -78,13 +78,14 @@ The publications have separate concurrency groups and destinations. Each
 publisher consumes the validated artifact from its own run. Superseded develop
 builds skip publication when the branch head has moved.
 
-Staging uploads are limited to `s3://sima-neat-docs-staging/docs/sys-builder/`.
+Staging uploads are limited to `s3://sima-neat-sys-builder-docs-staging/docs/sys-builder/`.
 The dedicated `NeatStagingSysBuilderDocsPublisherRole` trusts only
 `repo:sima-neat/sdk:ref:refs/heads/develop`; the publishing job deliberately has
 no GitHub environment so its OIDC subject retains that exact branch ref.
-The existing `vulcan-resolve-config` workflow reads the staging bucket, KMS key,
-and Developer Center distribution settings. The publisher replaces only its own
-prefix and invalidates `/docs/sys-builder` and `/docs/sys-builder/*`.
+The existing `vulcan-resolve-config` workflow reads the staging Developer Center
+distribution settings. The dedicated bucket and its matching KMS alias are
+explicit staging constants, separate from the shared root docs publisher. The
+publisher replaces only its own prefix and invalidates `/docs/sys-builder` and `/docs/sys-builder/*`.
 
 Vulcan's staging routing and publisher role must be deployed before enabling
 publication from `develop`. See Vulcan's `docs/sys-builder-staging.md` guide.
