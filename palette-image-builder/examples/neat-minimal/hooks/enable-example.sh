@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
 root=$1
-if ! grep -qx 'CONFIG_WIREGUARD=m' "$root/boot/config-6.18.3-modalix"; then
+# The installed kernel defines the release; do not duplicate its version here.
+set -- "$root"/boot/config-*
+if [ "$#" -ne 1 ] || [ ! -f "$1" ] || ! grep -qx 'CONFIG_WIREGUARD=m' "$1"; then
     echo 'Neat Minimal requires its custom CONFIG_WIREGUARD=m kernel; follow prepare-kernel.py and pib package.' >&2
     exit 1
 fi

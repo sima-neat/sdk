@@ -70,7 +70,8 @@ if [[ "$example" == neat-minimal ]]; then
     if [[ -n "${PIB_S3_CACHE:-}" ]]; then
         docker run --rm --entrypoint bash \
             -e CACHE_UID="$(id -u)" -e CACHE_GID="$(id -g)" \
-            -v "$package_volume:/package" -v "$PIB_S3_CACHE/compiler:/cache" "$PIB_IMAGE" -ceu '
+            -v "$package_volume:/package" -v "$PIB_S3_CACHE/compiler:/cache" \
+            -v "$PIB_S3_CACHE:/evidence" "$PIB_IMAGE" -ceu '
                 export CCACHE_DIR=/package/ccache
                 ccache --max-size 2G
                 ccache --cleanup
@@ -78,9 +79,11 @@ if [[ "$example" == neat-minimal ]]; then
                 ccache --print-stats --format=json > /cache-statistics.json
                 find /cache -mindepth 1 -delete
                 cp -a /package/ccache/. /cache/
-                cp /cache-statistics.json /cache/statistics.json
+                cp /cache-statistics.json /evidence/statistics.json
                 chmod -R a+rX /cache
-                chown -R "$CACHE_UID:$CACHE_GID" /cache'
+                chmod a+r /evidence/statistics.json
+                chown -R "$CACHE_UID:$CACHE_GID" /cache
+                chown "$CACHE_UID:$CACHE_GID" /evidence/statistics.json'
         mkdir -p "$PIB_S3_CACHE/source"
         cp -a "$output/kernel.git/." "$PIB_S3_CACHE/source/"
     fi

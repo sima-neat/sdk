@@ -117,7 +117,7 @@ class WireGuardExample(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'boot').mkdir()
-            (root / 'boot/config-6.18.3-modalix').write_text('# CONFIG_WIREGUARD is not set\n')
+            (root / 'boot/config-9.1.2-fixture').write_text('# CONFIG_WIREGUARD is not set\n')
             result = subprocess.run(['sh', str(EXAMPLE / 'hooks/enable-example.sh'), str(root)],
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)

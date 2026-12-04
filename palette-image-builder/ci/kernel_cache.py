@@ -60,8 +60,8 @@ def archive_tree(source, destination, kind):
                 continue
             if path.is_symlink() or not (path.is_dir() or path.is_file()):
                 raise ValueError('cache contains a non-regular file: ' + str(relative))
-            # ccache configuration is local policy, never an input restored from S3.
-            if kind == 'compiler' and path.name in {'ccache.conf', 'ccache.conf.tmp'}:
+            # Cache only compiler results; local configuration and diagnostics are not reusable.
+            if kind == 'compiler' and path.name.casefold() in {'ccache.conf', 'ccache.conf.tmp', 'statistics.json'}:
                 continue
             tar.add(path, arcname=str(relative), recursive=False)
 
@@ -73,10 +73,8 @@ def transfer(args):
     spec = json.loads(args.recipe.read_text())
     source_key = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
     compiler_key = hashlib.sha256((source_key + args.identity.read_text()).encode()).hexdigest()
-    branch = hashlib.sha256(args.ref.encode()).hexdigest()
     ref_name = args.ref.removeprefix('refs/heads/').removeprefix('refs/tags/')
     prefix = f'{args.namespace}/{quote(ref_name, safe="")}/_pib-cache/v1'
-    legacy_prefix = f'{args.namespace}/_pib-cache/v1/{branch}'
     result = {'operation': args.operation, 'source': 'miss', 'compiler': 'miss'}
     for kind, key in [('source', source_key), ('compiler', compiler_key)]:
         target = root / kind
@@ -86,15 +84,8 @@ def transfer(args):
                 temp = Path(temp)
                 archive = temp / 'cache.tar'
                 if args.operation == 'restore':
-                    try:
-                        response = run('aws', 's3api', 'get-object', '--bucket', args.bucket,
-                                       '--key', object_key, archive, capture_output=True, text=True)
-                    except subprocess.CalledProcessError:
-                        # Migrate the first benchmark's layout; all writes use the branch
-                        # artifact layout so ordinary Vulcan retention can manage them.
-                        legacy_key = f'{legacy_prefix}/{kind}/{key}.tar'
-                        response = run('aws', 's3api', 'get-object', '--bucket', args.bucket,
-                                       '--key', legacy_key, archive, capture_output=True, text=True)
+                    response = run('aws', 's3api', 'get-object', '--bucket', args.bucket,
+                                   '--key', object_key, archive, capture_output=True, text=True)
                     metadata = json.loads(response.stdout).get('Metadata', {})
                     if metadata.get('sha256') != digest(archive):
                         raise ValueError('cache checksum mismatch')

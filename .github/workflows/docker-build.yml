@@ -41,7 +41,6 @@ jobs:
     uses: ./.github/workflows/pib-swu.yml
     with:
       image_resource: ${{ needs.palette-image-builder.outputs.image_resource }}
-    secrets: inherit
 
   resolve-platform-config:
     name: Resolve platform package configuration

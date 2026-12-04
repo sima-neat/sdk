@@ -23,7 +23,14 @@ def inspect(workspace, output):
         raise ValueError('Use a project with one signed SWU in out/')
     swu = swus[0]
     manifest = json.loads(swu.with_suffix('.manifest.json').read_text())
-    required = ['linux-image-6.18.3-modalix', 'wireguard-tools', 'sima-neat', 'python3-pyneat', 'sima-cli', 'simaai-sentinel']
+    debs = list((ws / 'custom-debs').glob('linux-image-*.deb'))
+    if len(debs) != 1:
+        raise ValueError('Expected one custom kernel Debian package')
+    kernel_package = run('dpkg-deb', '-f', debs[0], 'Package').decode().strip()
+    if not kernel_package.startswith('linux-image-') or kernel_package == 'linux-image-':
+        raise ValueError('Expected a versioned custom kernel package')
+    release = kernel_package.removeprefix('linux-image-')
+    required = [kernel_package, 'wireguard-tools', 'sima-neat', 'python3-pyneat', 'sima-cli', 'simaai-sentinel']
     packages = {name: next(p for p in manifest['packages'] if p['name'] == name) for name in required}
     if packages[required[0]]['origin'] != 'customer':
         raise ValueError('The SWU did not install the custom kernel')
@@ -41,11 +48,8 @@ def inspect(workspace, output):
                 shutil.copyfileobj(source, target)
         def read(path):
             return run('debugfs', '-R', 'cat ' + path, tmp / 'rootfs.ext4')
-        debs = list((ws / 'custom-debs').glob('linux-image-*.deb'))
-        if len(debs) != 1:
-            raise ValueError('Expected one custom kernel Debian package')
         run('dpkg-deb', '-x', debs[0], tmp / 'kernel')
-        config = (tmp / 'kernel/boot/config-6.18.3-modalix').read_text()
+        config = (tmp / 'kernel/boot' / ('config-' + release)).read_text()
         if 'CONFIG_WIREGUARD=m\n' not in config:
             raise ValueError('The built kernel did not enable WireGuard as a module')
         module = next((tmp / 'kernel').rglob('wireguard.ko*'))
@@ -62,7 +66,7 @@ def inspect(workspace, output):
             if not any(read(path) == dependency.read_bytes() for path in paths):
                 raise ValueError('Missing or mismatched WireGuard dependency: ' + name)
         vermagic = run('modinfo', '-F', 'vermagic', module).decode().strip()
-        if not vermagic.startswith('6.18.3-modalix '):
+        if not vermagic.startswith(release + ' '):
             raise ValueError('Wrong WireGuard module kernel release: ' + vermagic)
         fit = (tmp / 'kernel/boot/fitImage').read_bytes()
         from pib import cli

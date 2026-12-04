@@ -25,6 +25,7 @@ class KernelCache(unittest.TestCase):
             compiler.mkdir(parents=True)
             (compiler / 'object').write_bytes(b'cached compilation')
             (compiler / 'ccache.conf').write_text('sloppiness = time_macros')
+            (compiler / 'statistics.json').write_text('{"cache_hit": 123}')
             subprocess.run(['git', 'init', '-q', str(source)], check=True)
             subprocess.run(['git', '-C', str(source), '-c', 'user.name=Test', '-c', 'user.email=test@localhost',
                             'commit', '--allow-empty', '-qm', 'source'], check=True)
@@ -43,6 +44,7 @@ class KernelCache(unittest.TestCase):
                                       identity=identity, namespace='sdk', ref='refs/heads/test',
                                       bucket='fixture', kms_key='key')
             objects = {}
+            downloads = []
             real_run = cache.run
 
             def aws(*command, **kwargs):
@@ -55,6 +57,7 @@ class KernelCache(unittest.TestCase):
                     objects[command[4].split('fixture/', 1)[1]] = (data, checksum)
                     return subprocess.CompletedProcess(command, 0)
                 key = command[command.index('--key') + 1]
+                downloads.append(key)
                 if key not in objects:
                     raise subprocess.CalledProcessError(1, command, stderr='NoSuchKey')
                 data, checksum = objects[key]
@@ -71,6 +74,7 @@ class KernelCache(unittest.TestCase):
                         self.assertNotIn('fit-signing.key', names)
                         self.assertNotIn('config', names)
                         self.assertNotIn('ccache.conf', names)
+                        self.assertNotIn('statistics.json', names)
                 args.operation = 'restore'
                 args.root = root / 'restored'
                 with patch.dict(os.environ, {'GITHUB_ENV': str(root / 'env')}):
@@ -78,15 +82,6 @@ class KernelCache(unittest.TestCase):
                 result = json.loads((args.root / 'restore.json').read_text())
                 self.assertEqual((result['source'], result['compiler']), ('hit', 'hit'))
                 self.assertEqual((args.root / 'compiler/object').read_bytes(), b'cached compilation')
-                # A cache from the first benchmark layout migrates on read.
-                import hashlib
-                old_prefix = 'sdk/_pib-cache/v1/' + hashlib.sha256(args.ref.encode()).hexdigest()
-                objects = {k.replace('sdk/test/_pib-cache/v1', old_prefix): value
-                           for k, value in objects.items()}
-                with patch.dict(os.environ, {'GITHUB_ENV': str(root / 'env')}):
-                    cache.transfer(args)
-                result = json.loads((args.root / 'restore.json').read_text())
-                self.assertEqual((result['source'], result['compiler']), ('hit', 'hit'))
                 # Damaged content cannot become a compiler-cache hit.
                 key = next(k for k in objects if '/compiler/' in k)
                 objects[key] = (b'corrupted', objects[key][1])
@@ -94,6 +89,13 @@ class KernelCache(unittest.TestCase):
                     cache.transfer(args)
                 self.assertEqual(json.loads((args.root / 'restore.json').read_text())['compiler'], 'miss')
                 self.assertEqual(list((args.root / 'compiler').iterdir()), [])
+                objects.clear()
+                downloads.clear()
+                with patch.dict(os.environ, {'GITHUB_ENV': str(root / 'env')}):
+                    cache.transfer(args)
+                self.assertEqual(len(downloads), 2)
+                self.assertTrue(all(k.startswith('sdk/test/_pib-cache/v1/') for k in downloads))
+                self.assertEqual(json.loads((args.root / 'restore.json').read_text())['source'], 'miss')
 
     def test_restore_rejects_compiler_configuration_before_extracting_any_files(self):
         for name in ('ccache.conf', './ccache.conf', 'nested/ccache.conf',
