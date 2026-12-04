@@ -102,6 +102,82 @@ set -euo pipefail
 source="$1"
 version="$2"
 helper=/usr/local/sbin/kerrigan-sdk-nfs
+# A control-plane SDK connection owns its persistent mount independently of the
+# session-scoped CloudEx helper. Read only fstab; its connection journal is root-only.
+reuse_status=0
+python3 - "$source" <<'KERRIGAN_REUSE' || reuse_status=$?
+import os
+import re
+import stat
+import subprocess
+import sys
+
+
+def inspection_error(message):
+    print("Kerrigan workspace inspection failed: " + message, file=sys.stderr)
+    sys.exit(73)
+
+
+expected = sys.argv[1]
+try:
+    info = os.lstat("/etc/fstab")
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        inspection_error("/etc/fstab must be a root-owned regular file without group/world write access")
+    with open("/etc/fstab", encoding="utf-8") as stream:
+        lines = stream.read().splitlines()
+except (OSError, UnicodeError):
+    inspection_error("cannot read or verify /etc/fstab")
+
+owned = False
+for marker, entry in zip(lines, lines[1:]):
+    if re.fullmatch(r"# kerrigan-sdk:[A-Za-z0-9_.:-]{1,128}", marker):
+        fields = entry.split()
+        if len(fields) >= 4 and fields[:2] == [expected, "/workspace"] and fields[2] in {"nfs", "nfs4"}:
+            owned = True
+if not owned:
+    sys.exit(10)  # CloudEx or a mismatched control-plane export: keep the helper path.
+
+# Trigger x-systemd.automount only for the matching control-plane export. Do not
+# touch a potentially offline CloudEx share before its helper can inspect it.
+# Traverse into the directory: stat of /workspace itself does not trigger autofs.
+try:
+    probe = subprocess.Popen(["stat", "--format=%F", "--", "/workspace/."],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        probe_status = probe.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        probe.kill()
+        try:
+            probe.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass  # Do not wait indefinitely on an unkillable hard-NFS kernel task.
+        inspection_error("access to /workspace timed out")
+    if probe_status:
+        inspection_error("cannot access /workspace")
+    # Read the whole table, then select /workspace below. A filtered findmnt
+    # returns 1 both for no matches and for errors, obscuring inspection failures.
+    result = subprocess.run(["findmnt", "-rn", "--nocanonicalize",
+                             "-o", "TARGET,SOURCE,FSTYPE"],
+                            capture_output=True, text=True, timeout=5)
+except (OSError, subprocess.TimeoutExpired):
+    inspection_error("cannot inspect the /workspace mount")
+if result.returncode:
+    inspection_error("findmnt failed")
+rows = [line.split() for line in result.stdout.splitlines() if line.strip()]
+if any(len(row) != 3 for row in rows):
+    inspection_error("unexpected findmnt output")
+# autofs and nfs4 can be stacked at the same mount point after a reboot.
+nfs = [row for row in rows if row[0] == "/workspace" and row[2] in {"nfs", "nfs4"}]
+if len(nfs) != 1 or nfs[0][1] != expected:
+    sys.exit(10)
+KERRIGAN_REUSE
+case "$reuse_status" in
+  0)
+    printf 'Reusing Kerrigan control-plane NFS workspace %s at /workspace.\n' "$source"
+    exit 0 ;;
+  10) ;; # No matching owned NFS mount. Only the helper may create a new mount.
+  *) exit "$reuse_status" ;;
+esac
 # Check the helper contract before mounting; older controllers use another path.
 sudo -n "$helper" status | python3 -c '
 import json,sys
@@ -795,7 +871,7 @@ if [[ "${_KERRIGAN_NFS}" == "1" ]]; then
   _KERRIGAN_NFS_VERSION=4
   [[ "${_HOST_PLATFORM}" != "darwin" ]] || _KERRIGAN_NFS_VERSION=3
   if ! mount_kerrigan_sdk_workspace "${_DEVKIT_USER}" "${_DEVKIT_IP}" "${_DEVKIT_PORT}" "${_HOST_IP}" "${_HOST_EXPORT_PATH}" "${_KERRIGAN_NFS_VERSION}"; then
-    echo "Kerrigan NFS setup failed. Check the active CloudEx connection and approved export with the administrator; no sudoers changes were attempted." >&2
+    echo "Kerrigan NFS setup failed. Expected ${_HOST_IP}:${_HOST_EXPORT_PATH} at /workspace. Check the control-plane SDK mount or active CloudEx connection and approved export with the administrator; no sudoers changes were attempted." >&2
     return 1
   fi
   _NFS_CONFIGURED=1
