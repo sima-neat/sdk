@@ -38,7 +38,7 @@ class Reuse(unittest.TestCase):
 
         def inspect_mount(*args, **kwargs):
             if inactive_automount and not activated:
-                return SimpleNamespace(returncode=1, stdout='')
+                return SimpleNamespace(returncode=0, stdout='/workspace systemd-1 autofs\n')
             return result
 
         if inactive_automount:
@@ -62,7 +62,8 @@ class Reuse(unittest.TestCase):
         rc, popen, findmnt, _ = self.check()
         self.assertEqual(rc, 0)
         self.assertEqual(popen.call_args.args[0][-1], '/workspace/.')
-        self.assertIn('-M', findmnt.call_args.args[0])
+        self.assertNotIn('-M', findmnt.call_args.args[0])
+        self.assertNotIn('-t', findmnt.call_args.args[0])
         self.assertIn('--nocanonicalize', findmnt.call_args.args[0])
 
     def test_automount_is_touched_then_nfs_selected(self):
@@ -107,10 +108,11 @@ class Reuse(unittest.TestCase):
                       MOUNT.replace('nfs4', 'ext4'), MOUNT + MOUNT]:
             with self.subTest(mount=mount):
                 self.assertEqual(self.check(mount=mount)[0], 10)
-        self.assertEqual(self.check(mount_code=1)[0], 10)
+        # Unrelated entries from the full mount table do not count as /workspace.
+        self.assertEqual(self.check(mount='/ /dev/root ext4\n' + MOUNT)[0], 0)
 
     def test_inspection_failures_stop_without_helper(self):
-        for params in [{'probe_code':1}, {'mount_code':2}, {'mount':'bad output'},
+        for params in [{'probe_code':1}, {'mount_code':1}, {'mount_code':2}, {'mount':'bad output'},
                        {'findmnt_error':OSError()},
                        {'findmnt_error':subprocess.TimeoutExpired('findmnt', 5)}]:
             with self.subTest(params=params):

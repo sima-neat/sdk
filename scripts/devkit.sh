@@ -154,13 +154,13 @@ try:
         inspection_error("access to /workspace timed out")
     if probe_status:
         inspection_error("cannot access /workspace")
-    result = subprocess.run(["findmnt", "-rn", "--nocanonicalize", "-M", "/workspace",
-                             "-t", "nfs,nfs4", "-o", "TARGET,SOURCE,FSTYPE"],
+    # Read the whole table, then select /workspace below. A filtered findmnt
+    # returns 1 both for no matches and for errors, obscuring inspection failures.
+    result = subprocess.run(["findmnt", "-rn", "--nocanonicalize",
+                             "-o", "TARGET,SOURCE,FSTYPE"],
                             capture_output=True, text=True, timeout=5)
 except (OSError, subprocess.TimeoutExpired):
     inspection_error("cannot inspect the /workspace mount")
-if result.returncode == 1:
-    sys.exit(10)
 if result.returncode:
     inspection_error("findmnt failed")
 rows = [line.split() for line in result.stdout.splitlines() if line.strip()]
