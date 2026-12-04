@@ -440,7 +440,7 @@ def check_deb_signature(debs, keyfile):
                 die(f"{deb.name} is not signed by the customer key {fpr}")
 
 
-ROOTS = (("troot-", "tRoot"), ("atf-", "ATF"))  # roots of trust: only SiMa.ai's repo supplies them
+ROOTS = (("troot-", "tRoot", ("sima",)), ("atf-", "ATF", ("sima", "customer")))  # roots of trust, their origins
 
 
 def boot_chain(target):
@@ -477,22 +477,21 @@ def check_debs(ws, cfg):
         if not keyfile:
             die("custom .debs must be signed: set debs.key in image.yaml")
         check_deb_signature(debs, ws / keyfile)
-    found = []
+    found, t = [], cfg["target"]
     for deb, f in check_unique_debs(debs):
         arch, pkg = f.get("Architecture", ""), f.get("Package", "")
         if arch not in ("arm64", "all"):
             die(f"{deb.name} is for {arch}, not arm64")
-        for pre, what in ROOTS:
-            if pkg.startswith(pre):
-                die(f"{pkg}: {what} comes from SiMa.ai's repo and cannot be replaced")
-        if pkg == f"u-boot-{cfg['target']}":
-            die(f"{pkg}: the board runs the U-Boot inside fip.bin from SiMa.ai's ATF package, "
-                "so a custom U-Boot would be refused at the end of the build")
+        if pkg.startswith("troot-"):
+            die(f"{pkg}: tRoot comes from SiMa.ai's repo and cannot be replaced")
         found.append((pkg, f.get("Version", "")))
     for label, pat in boot_chain(cfg["target"]):
         same = [p for p, _ in found if re.match(pat, p)]
         if len(same) > 1:
             die(f"custom-debs/ holds more than one {label} package: {', '.join(same)}")
+    names = {p for p, _ in found}
+    if f"u-boot-{t}" in names and f"atf-{t}" not in names:
+        die(f"u-boot-{t} needs a custom atf-{t} built with it: the board runs the U-Boot inside fip.bin")
     return found
 
 
@@ -1255,15 +1254,16 @@ def fit_check(fit, keys):
 
 FIP_MAGIC = 0xAA640001
 BL33_UUID = bytes.fromhex("d6d0eea7fcead54b97829934f234b6e4")
+TRUSTED_KEY_CERT_UUID = bytes.fromhex("827ee890f860e411a1b4777a21b4f94c")  # signed with the ROT key
 
 
-def fip_bl33(fip):
-    """The U-Boot (BL33) image inside a firmware image package, None if it has none."""
+def fip_entry(fip, want):
+    """The image with UUID want inside a firmware image package, None if it has none."""
     if len(fip) < 16 or struct.unpack_from("<I", fip)[0] != FIP_MAGIC:
         return None
     for off in range(16, len(fip) - 39, 40):  # 16-byte header, 40-byte entries
         uuid, pos, size = struct.unpack_from("<16sQQ", fip, off)
-        if uuid == BL33_UUID:
+        if uuid == want:
             return fip[pos:pos + size] if pos + size <= len(fip) else None
         if uuid == bytes(16):
             break
@@ -1273,9 +1273,28 @@ def fip_bl33(fip):
 def check_fip_uboot(root):
     """The board boots the U-Boot inside fip.bin; u-boot.bin must be that one."""
     boot = Path(root) / "boot"
-    if fip_bl33((boot / "fip.bin").read_bytes()) != (boot / "u-boot.bin").read_bytes():
+    if fip_entry((boot / "fip.bin").read_bytes(), BL33_UUID) != (boot / "u-boot.bin").read_bytes():
         die("/boot/u-boot.bin is not the U-Boot inside /boot/fip.bin; the board boots the "
             "one in fip.bin, which the ATF package carries, so this U-Boot would not run")
+
+
+def check_rotpk(root):
+    """securepalette: fip.bin must be signed with the ROT key tRoot anchors (its rotpk.hash)."""
+    boot = Path(root) / "boot"
+    anchor = boot / "secure/rotpk.hash"
+    if not anchor.is_file():
+        die("the secure tRoot has no /boot/secure/rotpk.hash; fip.bin's ROT key cannot be checked")
+    cert = fip_entry((boot / "fip.bin").read_bytes(), TRUSTED_KEY_CERT_UUID) or b""
+    pem = subprocess.run(["openssl", "x509", "-inform", "DER", "-noout", "-pubkey"], input=cert,
+                         capture_output=True).stdout
+    key = subprocess.run(["openssl", "pkey", "-pubin", "-outform", "DER"], input=pem,
+                         capture_output=True).stdout
+    if not key:
+        die("/boot/fip.bin has no trusted key certificate; TF-A would not boot it")
+    if hashlib.sha256(key).hexdigest() != anchor.read_text().strip().lower():
+        die("/boot/fip.bin is signed with a ROT key other than the one the secure tRoot anchors "
+            "(/boot/secure/rotpk.hash), so TF-A would not boot it; build ATF with that key as "
+            "keys/rot-key.pem")
 
 
 def check_secure_boot(root, dev):
@@ -1285,8 +1304,7 @@ def check_secure_boot(root, dev):
     if not keys:
         die("U-Boot holds no required FIT key; a secure-boot board would not verify the kernel")
     if not dev and any(hint == "dev" for hint, _ in keys.values()):
-        die("U-Boot trusts the development FIT key 'dev'; securepalette builds with it "
-            "need --dev (a production key comes with SiMa.ai's ATF and U-Boot packages)")
+        die("U-Boot trusts the development FIT key 'dev'; securepalette builds with it need --dev")
     fit_check((boot / "fitImage").read_bytes(), keys)
 
 
@@ -1359,12 +1377,12 @@ def cmd_finish(a):
     if len(sets) != 1:
         die(f"the boot partition would mix kernel/DTB sets: {', '.join(sets) or 'none'}")
     if not policy["own_sources"]:
-        for pre, what in ROOTS:
-            pk = [p for p in out if p["name"].startswith(pre)]
-            if any(p["origin"] != "sima" for p in pk):
-                die(f"the {what} package must come from SiMa.ai's repo, not "
-                    f"{', '.join(p['origin'] for p in pk)}")
+        for pre, what, ok in ROOTS:
+            bad = [p["origin"] for p in out if p["name"].startswith(pre) and p["origin"] not in ok]
+            if bad:
+                die(f"the {what} package cannot come from {', '.join(bad)}")
     if policy["base"] == "securepalette":
+        check_rotpk(root)
         check_secure_boot(root, policy["dev"])
     (Path(a.build) / "packages.json").write_text(json.dumps(out, indent=1) + "\n")
     if policy.get("vendor"):

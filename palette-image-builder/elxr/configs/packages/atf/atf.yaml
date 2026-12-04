@@ -9,6 +9,8 @@ options:
   codename: ${include:simaai-palette/codename}
   url: https://github.com/SiMa-ai/soc-simaai-atf.git
   branch: master
+  # SiMa.AI Release 3.0. The build holds the ROT key: move this pin only after review.
+  commit-id: cfcfb42dc140d5b7ececa99136d8ecfc0d8fbcfc
   env_extra:
   - ROT_KEY=${oc.env:ROT_KEY}
   debfiles:

@@ -158,7 +158,32 @@ systemctl --root="$1" enable my-app.service
 
 カスタム Debian パッケージには、`image.yaml` の `debs.key` で受け入れられる分離署名が必要です。`pib sign-debs` は生成した Debian 署名鍵を使用します。既存の GPG 識別情報を使用する場合は、公開鍵を `keys/debs-signing.asc` にエクスポートし、外部でパッケージに署名してビルド前に `pib verify-debs` を実行します。
 
-カーネルは特別な扱いです。`configs/images/image-params.yaml` にあるリリースのカーネルパッケージ名を維持します。PIB はそのカーネルを自動選択し、インストール済みカーネルは 1 つである必要があります。`pib package` は、こうしたカーネルパッケージを SiMa のカーネルソースまたは独自のカーネルソースからビルドします。[カーネルのビルド](#building-the-kernel)を参照してください。ローカルの tRoot、ATF (Arm Trusted Firmware)、U-Boot 置換パッケージは拒否されます。パッケージの U-Boot は `fip.bin` 内のものと一致する必要があります。
+カーネルは特別な扱いです。`configs/images/image-params.yaml` にあるリリースのカーネルパッケージ名を維持します。PIB はそのカーネルを自動選択し、インストール済みカーネルは 1 つである必要があります。`pib package` は、こうしたカーネルパッケージを SiMa のカーネルソースまたは独自のカーネルソースからビルドします。[カーネルのビルド](#building-the-kernel)を参照してください。
+
+### 独自のブートファームウェア
+
+独自の鍵でビルドした U-Boot と ATF (Arm Trusted Firmware) で起動できます。ビルド済みの `u-boot-<target>` と `atf-<target>` パッケージを `custom-debs/` に置いて他のカスタムパッケージと同様に `pib sign-debs` で署名するか、`pib package` でビルドします（下記）。
+
+- カスタム U-Boot には、それと一緒にビルドしたカスタム ATF が必要です。ボードは ATF の `fip.bin` 内の U-Boot を実行し、イメージの `/boot/u-boot.bin` はそのコピーである必要があります。
+- tRoot は常に SiMa.ai のリポジトリから取得します。カスタム tRoot パッケージは拒否されます。
+- `securepalette` でも使えますが、SiMa.ai のセキュア tRoot は、自身がアンカーとする ROT 鍵（`/boot/secure/rotpk.hash`）で署名された `fip.bin` しか起動しません。その鍵を `keys/rot-key.pem` として ATF をビルドしてください。別の鍵で署名された `fip.bin` は `pib build` が拒否します。
+
+#### U-Boot と ATF のビルド
+
+`pib package` は U-Boot を FIT 鍵で、ATF を ROT 鍵でビルドします。ATF の `fip.bin` は U-Boot を BL33 として含むため、`-p atf` は同じ実行内で先に U-Boot をビルドします。`https://github.com/SiMa-ai/sima-ai-uboot.git` と `https://github.com/SiMa-ai/soc-simaai-atf.git` の Release 3.0 のコミットをビルドします。コミットは、変化し続ける `master` ではなく、レシピ（カーネルのものと同じくパッケージ設定にあります）の `commit-id` で固定されています。そのため、鍵に触れるコードはレビュー済みのコードそのものです。ビルドに必要なもの：
+
+| 項目 | 場所 |
+|---|---|
+| `fit-signing.key`、`fit-signing.crt`（`pib keys fit`） | `<workspace>/keys/`。U-Boot が公開鍵を含みます |
+| `rot-key.pem`：暗号化されていない ECDSA P-384 秘密鍵（ATF） | `<workspace>/keys/`。`fip.bin` に署名します |
+
+```bash
+pib keys fit
+openssl ecparam -name secp384r1 -genkey -noout -out keys/rot-key.pem
+pib package -p linux,atf
+```
+
+`.deb` は `custom-debs/` に出力されます。
 
 `swu.description` と `swu.script` を指定すると、更新手順を置き換えられます。最初に `configs/images/files/` のリリース既定値をコピーしてください。バージョン・ハードウェア互換性のプレースホルダー、ハッシュ、必須のブート/SBOM (software bill of materials) メンバーを保持します。これらはインストール時にボードで動くため、復旧可能なボードで変更を試してください。
 
@@ -166,7 +191,7 @@ systemctl --root="$1" enable my-app.service
 
 ## カーネルをビルドする
 
-`pib package` は、内蔵のパッケージビルドツールを使い、SiMa の公開カーネルソースまたは独自のカーネルソースから Modalix カーネルをビルドして、カーネルの Debian パッケージを `custom-debs/` に置きます。palette プロジェクトでは、palette イメージに含まれるカーネルモジュールパッケージである smifb と lttng-modules も、そのカーネル向けに再ビルドします。PIB イメージには、これらのビルドで使用する ARM64 クロスツールチェーンが含まれています。そのため、イメージは約 0.6 GB 大きくなります。
+`pib package` は、内蔵のパッケージビルドツールを使い、SiMa の公開カーネルソースまたは独自のカーネルソースから Modalix カーネルをビルドして、カーネルの Debian パッケージを `custom-debs/` に置きます。palette と securepalette のプロジェクトでは、palette イメージに含まれるカーネルモジュールパッケージである smifb と lttng-modules も、そのカーネル向けに再ビルドします。`securepalette` では `pib package -p linux,u-boot,atf` で一緒にビルドしてください。U-Boot がカーネルの FIT 鍵を要求する必要があります。PIB イメージには、これらのビルドで使用する ARM64 クロスツールチェーンが含まれています。そのため、イメージは約 0.6 GB 大きくなります。
 
 ```bash
 pib keys fit

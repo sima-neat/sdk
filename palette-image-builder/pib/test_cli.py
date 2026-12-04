@@ -312,20 +312,29 @@ with tempfile.TemporaryDirectory() as d:
             assert "cpio failed on" in dies(c.read_swu, t / "empty.swu", x)
     finally:
         os.chdir(here)
-# check_debs: a customer atf-*, troot-* or u-boot-<target> package is refused, u-boot-tools passes
+# check_debs: tRoot is refused; ATF, and U-Boot with it, are taken (securepalette checks the ROT key later)
 with tempfile.TemporaryDirectory() as d:
     ws = Path(d); (ws / c.DEBS).mkdir()
-    deb = ws / c.DEBS / "x.deb"; deb.write_text("x")
-    cfg = {"target": "modalix", "debs": {"key": "k"}}
     real = c.check_deb_signature, c.run
+    def debs_of(*pkgs, base="palette"):
+        for f in (ws / c.DEBS).glob("*.deb"):
+            f.unlink()
+        for i, pkg in enumerate(pkgs):
+            (ws / c.DEBS / f"{i}.deb").write_text(pkg)
+        return c.check_debs(ws, {"target": "modalix", "base": base, "debs": {"key": "k"}})
     try:
         c.check_deb_signature = lambda *a: None
-        for pkg, msg in (("atf-modalix", "ATF comes from SiMa"), ("atf-modalix-secure", "ATF comes from SiMa"),
-                         ("troot-modalix", "tRoot comes from SiMa"), ("u-boot-modalix", "U-Boot inside fip.bin")):
-            c.run = lambda cmd, **k: f"Package: {pkg}\nVersion: 9\nArchitecture: arm64\n"
-            assert msg in dies(c.check_debs, ws, cfg), pkg
-        c.run = lambda cmd, **k: "Package: u-boot-tools\nVersion: 9\nArchitecture: arm64\n"
-        assert c.check_debs(ws, cfg) == [("u-boot-tools", "9")]
+        c.run = lambda cmd, **k: f"Package: {Path(cmd[2]).read_text()}\nVersion: 9\nArchitecture: arm64\n"
+        assert debs_of("u-boot-tools") == [("u-boot-tools", "9")]
+        assert debs_of("atf-modalix") == [("atf-modalix", "9")]
+        assert debs_of("u-boot-modalix", "atf-modalix") == [("u-boot-modalix", "9"), ("atf-modalix", "9")]
+        assert "needs a custom atf-modalix" in dies(debs_of, "u-boot-modalix")
+        for base in ("palette", "securepalette"):
+            for pkg in ("troot-modalix", "troot-modalix-secure"):
+                assert "tRoot comes from SiMa" in dies(debs_of, pkg, base=base), (pkg, base)
+        assert debs_of("u-boot-modalix", "atf-modalix", base="securepalette") == \
+            [("u-boot-modalix", "9"), ("atf-modalix", "9")]
+        assert "needs a custom atf-modalix" in dies(debs_of, "u-boot-modalix", base="securepalette")
     finally:
         c.check_deb_signature, c.run = real
 with tempfile.TemporaryDirectory() as d:
@@ -423,7 +432,7 @@ if all(shutil.which(x) for x in ("mkimage", "dtc", "openssl")):
         assert "not signed by" in dies(c.check_secure_boot, t / "root", True)
 else:
     FIT_SKIPPED = True
-# fip_bl33 / check_fip_uboot: the U-Boot inside fip.bin must be /boot/u-boot.bin
+# fip_entry / check_fip_uboot: the U-Boot inside fip.bin must be /boot/u-boot.bin
 def fip(*entries, magic=0xAA640001, end=True):
     toc = [(u, d) for u, d in entries] + ([(bytes(16), b"")] if end else [])
     pos, head, body = 16 + 40 * len(toc), struct.pack("<IIQ", magic, 0, 0), b""
@@ -431,18 +440,21 @@ def fip(*entries, magic=0xAA640001, end=True):
         head += struct.pack("<16sQQQ", u, pos + len(body) if d else 0, len(d), 0); body += d
     return head + body
 OTHER, UB = bytes(range(1, 17)), b"u-boot" * 100
-assert c.fip_bl33(fip((OTHER, b"bl31"), (c.BL33_UUID, UB), (OTHER, b"cert"))) == UB, "middle entry"
-assert c.fip_bl33(fip((c.BL33_UUID, UB))) == UB, "only entry"
-assert c.fip_bl33(fip((c.BL33_UUID, b""))) == b"", "empty U-Boot entry"
-assert c.fip_bl33(fip((OTHER, b"bl31"))) is None, "no U-Boot entry"
-assert c.fip_bl33(fip((OTHER, b"x"), (c.BL33_UUID, UB), end=False)) == UB, "no end marker"
-assert c.fip_bl33(fip((OTHER, b"x"), end=False)) is None, "no end marker, no U-Boot"
-assert c.fip_bl33(fip((c.BL33_UUID, UB), magic=0xAA640002)) is None, "wrong magic"
-assert c.fip_bl33(fip() + struct.pack("<16sQQQ", c.BL33_UUID, 0, 4, 0)) is None, "entry after the end"
-assert all(c.fip_bl33(b) is None for b in (b"", b"x", fip((c.BL33_UUID, UB))[:55])), "too short"
-assert c.fip_bl33(fip((c.BL33_UUID, UB))[:-1]) is None, "cut payload"
-assert c.fip_bl33(fip((c.BL33_UUID, b""), end=False)) == b"", "table ends at end of file"
-assert c.fip_bl33(fip((c.BL33_UUID, b"first"), (c.BL33_UUID, b"second"))) == b"first", "first entry wins"
+bl33 = lambda b: c.fip_entry(b, c.BL33_UUID)  # noqa: E731
+assert c.fip_entry(fip((OTHER, b"bl31"), (c.BL33_UUID, UB)), OTHER) == b"bl31", "any UUID"
+assert c.fip_entry(fip((OTHER, b"bl31")), c.TRUSTED_KEY_CERT_UUID) is None, "absent UUID"
+assert bl33(fip((OTHER, b"bl31"), (c.BL33_UUID, UB), (OTHER, b"cert"))) == UB, "middle entry"
+assert bl33(fip((c.BL33_UUID, UB))) == UB, "only entry"
+assert bl33(fip((c.BL33_UUID, b""))) == b"", "empty U-Boot entry"
+assert bl33(fip((OTHER, b"bl31"))) is None, "no U-Boot entry"
+assert bl33(fip((OTHER, b"x"), (c.BL33_UUID, UB), end=False)) == UB, "no end marker"
+assert bl33(fip((OTHER, b"x"), end=False)) is None, "no end marker, no U-Boot"
+assert bl33(fip((c.BL33_UUID, UB), magic=0xAA640002)) is None, "wrong magic"
+assert bl33(fip() + struct.pack("<16sQQQ", c.BL33_UUID, 0, 4, 0)) is None, "entry after the end"
+assert all(bl33(b) is None for b in (b"", b"x", fip((c.BL33_UUID, UB))[:55])), "too short"
+assert bl33(fip((c.BL33_UUID, UB))[:-1]) is None, "cut payload"
+assert bl33(fip((c.BL33_UUID, b""), end=False)) == b"", "table ends at end of file"
+assert bl33(fip((c.BL33_UUID, b"first"), (c.BL33_UUID, b"second"))) == b"first", "first entry wins"
 assert c.BL33_UUID == bytes.fromhex("d6d0eea7fcead54b97829934f234b6e4"), "TF-A's BL33 UUID"
 with tempfile.TemporaryDirectory() as t:
     boot = Path(t) / "boot"; boot.mkdir()
@@ -464,9 +476,9 @@ with tempfile.TemporaryDirectory() as t:
     (Path(t) / "etc").mkdir(); (Path(t) / "var/lib/dpkg").mkdir(parents=True); (Path(t) / "var/lib/apt/lists").mkdir(parents=True)
     (Path(t) / "var/lib/dpkg/status").write_text("".join(
         f"Package: {p}\nStatus: install ok installed\nVersion: 1\n\n"
-        for p in ("linux-image-6-m", "u-boot-m", "atf-m")))
+        for p in ("linux-image-6-m", "u-boot-m", "atf-m", "troot-m")))
     (Path(t) / "var/lib/apt/lists/repo.sima.ai_dists_x_Packages").write_text(
-        "".join(f"Package: {p}\nVersion: 1\n\n" for p in ("linux-image-6-m", "u-boot-m", "atf-m")))
+        "".join(f"Package: {p}\nVersion: 1\n\n" for p in ("linux-image-6-m", "u-boot-m", "atf-m", "troot-m")))
     (Path(t) / "policy.json").write_text(json.dumps(
         {"own_sources": False, "base": "minimal", "dev": False, "target": "m", "vendor": "Acme"}))
     fin = argparse.Namespace(root=t, build=t)
@@ -474,7 +486,7 @@ with tempfile.TemporaryDirectory() as t:
     (boot / "u-boot.bin").write_bytes(UB)
     c.cmd_finish(fin)
     assert [p["name"] for p in json.loads((Path(t) / "packages.json").read_text())] == \
-        ["atf-m", "linux-image-6-m", "u-boot-m"], "cmd_finish passes with the matching U-Boot"
+        ["atf-m", "linux-image-6-m", "troot-m", "u-boot-m"], "cmd_finish passes with the matching U-Boot"
     assert (Path(t) / "etc/buildinfo").read_text() == "VENDOR = Acme\n", "vendor from policy.json"
     # cmd_finish refusals: empty boot file, two kernel sets, ATF from another repo, a missing boot package
     (boot / "fitImage").write_bytes(b"")
@@ -484,12 +496,48 @@ with tempfile.TemporaryDirectory() as t:
     (Path(t) / "lib/linux-image-7-m").rmdir()
     lists = Path(t) / "var/lib/apt/lists"
     (lists / "repo.sima.ai_dists_x_Packages").rename(lists / "deb.debian.org_dists_x_Packages")
-    assert "the ATF package must come from SiMa.ai's repo, not debian" in dies(c.cmd_finish, fin)
-    (lists / "deb.debian.org_dists_x_Packages").rename(lists / "repo.sima.ai_dists_x_Packages")
+    assert "the tRoot package cannot come from debian" in dies(c.cmd_finish, fin)
+    sima = (lists / "deb.debian.org_dists_x_Packages").read_text(); (lists / "deb.debian.org_dists_x_Packages").unlink()
+    for local, msg in (("troot-m", "the tRoot package cannot come from customer"), ("atf-m", None)):
+        (lists / "repo.sima.ai_dists_x_Packages").write_text(sima.replace(f"Package: {local}\n", "Package: x\n"))
+        (lists / "localhost_dists_x_Packages").write_text(f"Package: {local}\nVersion: 1\n\n")
+        if msg:
+            assert msg in dies(c.cmd_finish, fin)
+        else:
+            c.cmd_finish(fin)                           # the customer's ATF (custom-debs/)
+    (lists / "localhost_dists_x_Packages").unlink(); (lists / "repo.sima.ai_dists_x_Packages").write_text(sima)
     st = Path(t) / "var/lib/dpkg/status"; full = st.read_text()
     st.write_text(full.replace("Package: atf-m", "Package: atf-other"))
     assert "must hold one ATF package, found 0: none" in dies(c.cmd_finish, fin)
     st.write_text(full); c.cmd_finish(fin)
+    pol = Path(t) / "policy.json"; minimal = pol.read_text()
+    pol.write_text(minimal.replace('"minimal"', '"securepalette"'))
+    assert "no /boot/secure/rotpk.hash" in dies(c.cmd_finish, fin), "securepalette checks the ROT key"
+    pol.write_text(minimal)
+# check_rotpk: fip.bin's ROT key (the trusted key certificate's) must hash to tRoot's anchor
+with tempfile.TemporaryDirectory() as t:
+    t = Path(t); boot = t / "boot"; (boot / "secure").mkdir(parents=True)
+    def ec_cert(name):
+        sh = lambda *a: subprocess.run(a, cwd=t, check=True, capture_output=True).stdout  # noqa: E731
+        sh("openssl", "ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", f"{name}.pem")
+        sh("openssl", "req", "-new", "-x509", "-key", f"{name}.pem", "-subj", "/CN=t", "-days", "1",
+           "-outform", "DER", "-out", f"{name}.der")
+        spki = sh("openssl", "pkey", "-in", f"{name}.pem", "-pubout", "-outform", "DER")
+        return (t / f"{name}.der").read_bytes(), hashlib.sha256(spki).hexdigest()
+    (cert, anchor), (_, other) = ec_cert("rot"), ec_cert("other")
+    anchor_file = boot / "secure/rotpk.hash"
+    (boot / "fip.bin").write_bytes(fip((c.BL33_UUID, UB), (c.TRUSTED_KEY_CERT_UUID, cert)))
+    assert "no /boot/secure/rotpk.hash" in dies(c.check_rotpk, t)
+    anchor_file.write_text(anchor + "\n"); c.check_rotpk(t)
+    anchor_file.write_text(anchor.upper()); c.check_rotpk(t)
+    for bad in (other, "", anchor[:-1]):
+        anchor_file.write_text(bad + "\n")
+        assert "signed with a ROT key other than" in dies(c.check_rotpk, t), bad[:8]
+    anchor_file.write_text(anchor)
+    for broken in (fip((c.BL33_UUID, UB)), fip((c.TRUSTED_KEY_CERT_UUID, b"junk")),
+                   fip((c.TRUSTED_KEY_CERT_UUID, cert[:-10])), b"not a fip"):
+        (boot / "fip.bin").write_bytes(broken)
+        assert "no trusted key certificate" in dies(c.check_rotpk, t), broken[:8]
 # gen_leaf: a failed certificate swap restores the old key; a good renew changes both
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
