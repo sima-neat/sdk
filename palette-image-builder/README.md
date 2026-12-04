@@ -109,7 +109,7 @@ The kernel source is yours to choose; sbp builds it with SiMa.ai's recipe
 the signed FIT):
 
 - By default, SiMa.ai's public repository and branch, `master` of
-  `https://github.com/SiMa-ai/simaai-linux.git` (`sbp/sources.json`).
+  `https://github.com/SiMa-ai/simaai-linux.git` (`elxr/configs/packages/kernel/linux.yaml`).
 - `--kernel-url` and `--kernel-ref` (or `PIB_KERNEL_URL` and `PIB_KERNEL_REF`,
   for every run) name another repository, such as your fork, and a branch or
   commit of it. The URL must be https, with no credentials: the container has
@@ -164,9 +164,8 @@ copied whole). `PIB_PKGBUILD_SRC` names a checkout with `pkgbuild/` and
 to try a newer sbp without rebuilding the image; only those two directories are
 mounted, read-only. Unset it when you are done, or it keeps replacing the image's.
 
-pib package takes the kernel's repository from `sbp/sources.json`, `--kernel-url`
-or `PIB_KERNEL_SRC`, never from the URL in the sbp tree's own kernel config
-(the image's or `PIB_PKGBUILD_SRC`'s).
+pib package takes the kernel's repository and branch from the sbp tree's kernel config
+(the image's or `PIB_PKGBUILD_SRC`'s), unless `--kernel-url` or `PIB_KERNEL_SRC` names another.
 `PIB_GIT_MIRRORS` serves SiMa.ai's private Bitbucket repositories, for a
 kernel named with `--kernel-url https://bitbucket.org/sima-ai/<name>.git`: a
 directory of bare mirrors (`<name>.git`) made on the host, mounted read-only, into
@@ -276,8 +275,7 @@ with that branch's aliases.
 
 ## Updating platform inputs
 
-Update `RELEASE`, `CODENAME`, `elxr/`, the `pib package` sources in `sbp/sources.json`
-(the kernel's branch, the lttng-modules pin) and the Pasha and elxr-config URLs and SHA256
+Update `RELEASE`, `CODENAME`, `elxr/` and the Pasha and elxr-config URLs and SHA256
 values in `deps/artifacts.json` together. Update the pinned eLxr OCI index as needed. Keep standard Python versions and wheel hashes in
 `deps/debsbom-requirements.txt`. Inspect dependency licenses/notices when changing
 versions.
