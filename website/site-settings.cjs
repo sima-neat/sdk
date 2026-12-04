@@ -7,7 +7,8 @@ const preview = channel === 'preview';
 module.exports = {
   ...manifest,
   preview,
-  baseUrl: preview ? '/staging-preview/' : '/',
+  hostname: preview ? 'developer-stg.sima.ai' : manifest.hostname,
+  baseUrl: preview ? '/docs/sys-builder/' : '/',
   sourceRef: preview ? 'develop' : 'main',
   installTarget: preview ? 'sdk/pib@develop' : 'sdk/pib',
 };
