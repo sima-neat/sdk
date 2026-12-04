@@ -28,6 +28,7 @@ from pib import sbp  # noqa: E402
 # as another test module may import pib before this one does.
 assert Path(sbp.__file__).resolve().is_relative_to(ROOT), f'testing {sbp.__file__}, not {ROOT}'
 
+KERNEL_URL = 'https://git.example/simaai-linux.git'  # tests map it to a local repository
 LINUX_YAML = """\
 ---
 name: "Package Linux Kernel for ${platform}"
@@ -35,8 +36,8 @@ module: simaai.makefile
 options:
   name: linux-${platform}
   codename: ${include:simaai-palette/codename}
-  url: ssh://git@ssh.bitbucket.org/sima-ai/simaai-linux.git
-  branch: develop
+  url: """ + KERNEL_URL + """
+  branch: master
   patches:
   - kernel/0001-HACK-do-not-put-commit-hash-in-version-string.patch
   extra_makeflags: KBUILD_DEFCONFIG=simaai_${platform}_defconfig ARCH=arm64
@@ -92,11 +93,6 @@ pboot_common:
 # The image's package list: the kernel, its modules, U-Boot and ATF
 FREQUENT = ('- ${package:kernel/linux.yaml,{platform:modalix}}\n- ${package:u-boot/u-boot.yaml,{platform:modalix}}\n'
             '- ${package:atf/atf.yaml,{platform:modalix}}\n- ${package:smifb/smifb.yaml,{platform:modalix}}\n')
-KERNEL_URL = 'https://git.example/simaai-linux.git'  # tests map it to a local repository
-SOURCES = {"release": "3.0.0", "codename": "agate", "packages": {
-    "linux-modalix": {"config": "kernel/linux.yaml", "url": KERNEL_URL, "branch": "master"},
-    "lttng-modules-modalix": {"config": "lttng-modules/lttng-modules.yaml", "branch": "stable-2.14",
-                              "commit-id": "5f23d6ea07a1b965c9f805c1dd5aab0a213b455b"}}}
 LOCAL_URL = 'https://pib.invalid/PIB_KERNEL_SRC.git'  # sbp/setup.sh's PIB_KERNEL_SRC_URL
 # The variables the launcher passes pib package alone (host/pib package_arguments), by prefix
 PACKAGE_VARIABLES = ('PIB_PKGBUILD_SRC', 'PIB_PACKAGE_', 'PIB_KERNEL_', 'PIB_GIT_MIRRORS', 'PIB_CCACHE_SIZE')
@@ -567,32 +563,30 @@ class Layout(unittest.TestCase):
         self.assertRegex(setup, r'(?m)^export REPO_PUSH=http://localhost\s')
         self.assertRegex(setup, r'(?m)^export BUILD_TYPE=custom\s')
         self.assertIn('rm -f /etc/nginx/sites-enabled/*', setup)
-        pins = json.loads((ROOT / 'sbp/sources.json').read_text())
-        kernel = pins['packages']['linux-modalix']
-        self.assertEqual(kernel, {'config': 'kernel/linux.yaml', 'url': 'https://github.com/SiMa-ai/simaai-linux.git',
-                                  'branch': 'master'}, 'the public repository, its branch followed')
-        self.assertRegex(pins['packages']['lttng-modules-modalix']['commit-id'], r'^[0-9a-f]{40}$')
+        configs = ROOT / 'elxr/configs/packages'
+        kernel = cli.read_yaml(configs / 'kernel/linux.yaml')['options']
+        self.assertEqual((kernel['url'], kernel['branch'], kernel.get('commit-id')),
+                         ('https://github.com/SiMa-ai/simaai-linux.git', 'master', None),
+                         'the public repository, its branch followed')
+        self.assertRegex(cli.read_yaml(configs / 'lttng-modules/lttng-modules.yaml')['options']['commit-id'],
+                         r'^[0-9a-f]{40}$')
         self.assertIn(f'export PIB_KERNEL_SRC_URL={LOCAL_URL}\n', setup)
         self.assertRegex(setup, r'(?m)^export GIT_TERMINAL_PROMPT=0$')
         # the launcher checks PIB_KERNEL_URL and _REF as pib package does
         launcher = (ROOT / 'host/pib').read_text()
         self.assertIn(f"HTTPS_URL = re.compile(r'{sbp.HTTPS_URL.pattern}')", launcher)
-        self.assertEqual(pins['codename'], (ROOT / 'CODENAME').read_text().strip())
-        self.assertEqual(pins['release'], (ROOT / 'RELEASE').read_text().strip(), 'update with RELEASE')
-        self.assertIn('sbp/sources.json', (ROOT / 'README.md').read_text())
+        self.assertEqual((configs / 'simaai-palette/codename').read_text().strip(),
+                         (ROOT / 'CODENAME').read_text().strip())
 
     def test_the_build_checks_stand_ins_fit_pib_package(self):
-        """ci/check-sbp-build.py's stand-in recipes (ci/sbp-fixture) take the pins pib package writes
-        into every config sbp/sources.json names, as prepare_tree does, and name the packages pib
-        package builds: a change there that would break CI's real-sbp build shows here, offline."""
+        """ci/check-sbp-build.py's stand-in recipes (ci/sbp-fixture) take the pin pib package writes
+        into the kernel's config, and name the packages pib package builds: a change there that
+        would break CI's real-sbp build shows here, offline."""
         fixture = ROOT / 'ci/sbp-fixture/configs/packages'
-        pins = json.loads((ROOT / 'sbp/sources.json').read_text())
         with tempfile.TemporaryDirectory() as t:
-            for name, pin in pins['packages'].items():
-                config = Path(t) / pin['config']
-                config.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy(fixture / pin['config'], config)
-                sbp.set_source(config, name, 'modalix', pin['branch'], pin.get('commit-id'), pin.get('url'))
+            config = Path(t) / 'linux.yaml'
+            shutil.copy(fixture / sbp.CONFIGS['linux'], config)
+            sbp.set_source(config, 'linux-modalix', 'modalix', 'master', 'f' * 40, KERNEL_URL)
         for component, config in sbp.CONFIGS.items():
             name = cli.read_yaml(fixture / config)['options']['name'].replace('${platform}', 'modalix')
             self.assertEqual(name, sbp.config_names('modalix')[component])
@@ -739,12 +733,12 @@ class Pieces(unittest.TestCase):
     def test_set_source_pins_like_change_branch(self):
         f = self.root / 'linux.yaml'
         f.write_text(LINUX_YAML)
-        sbp.set_source(f, 'linux-modalix', 'modalix', 'master', 'af18d01975c6bd1ec1f36082cf962717145ed152')
+        sbp.set_source(f, 'linux-modalix', 'modalix', 'develop', 'af18d01975c6bd1ec1f36082cf962717145ed152')
         text = f.read_text()
-        self.assertIn('  branch: master\n  commit-id: af18d01975c6bd1ec1f36082cf962717145ed152\n  patches:', text)
+        self.assertIn('  branch: develop\n  commit-id: af18d01975c6bd1ec1f36082cf962717145ed152\n  patches:', text)
         self.assertEqual(text.replace('  commit-id: af18d01975c6bd1ec1f36082cf962717145ed152\n', '')
-                         .replace('branch: master', 'branch: develop'), LINUX_YAML)
-        sbp.set_source(f, 'linux-modalix', 'modalix', 'develop', None)  # a branch: the commit goes
+                         .replace('branch: develop', 'branch: master'), LINUX_YAML)
+        sbp.set_source(f, 'linux-modalix', 'modalix', 'master', None)  # a branch: the commit goes
         self.assertEqual(f.read_text(), LINUX_YAML)
         with self.assertRaises(SystemExit):
             sbp.set_source(f, 'lttng-modules-modalix', 'modalix', 'master', None)  # the wrong file
@@ -969,7 +963,6 @@ class Orchestration(unittest.TestCase):
         (base / 'bin/sbp').chmod(0o755)
         (base / 'bin/reprepro').write_text(FAKE_REPREPRO)
         (base / 'bin/reprepro').chmod(0o755)
-        (base / 'sources.json').write_text(json.dumps(SOURCES))
         (base / 'release').write_text('3.0.0\n')
         (base / 'codename').write_text('agate\n')
         self.log = base / 'sbp.log'
@@ -988,7 +981,6 @@ class Orchestration(unittest.TestCase):
                     'DEBFULLNAME': 'PIB local build', 'DEBEMAIL': 'pib-package@localhost',  # sbp/setup.sh's
                     'REPO_PULL': 'http://localhost/deb/custom', 'PIB_SIMA_APT_URL': 'https://repo.sima.ai/x'}
         self.patches = [patch.dict(os.environ, self.env),
-                        patch.object(sbp, 'SOURCES', base / 'sources.json'),
                         patch.object(sbp, 'BAKED_SRC', base / 'baked'),  # the image's own
                         patch.object(sbp, 'ARM64_LOADER', shutil.which('true')),
                         patch.object(cli, 'RELEASE_FILE', base / 'release'),
@@ -1143,9 +1135,7 @@ class Orchestration(unittest.TestCase):
         self.assertEqual(calls[0]['pib_kernel_vars'], [], "pib's own kernel settings never reach sbp")
         tree_yaml = self.kernel_yaml()
         self.assertIn(f'branch: master\n  commit-id: {self.tips["master"]}\n', tree_yaml, 'the tip, looked up')
-        self.assertIn(f'  url: {KERNEL_URL}\n', tree_yaml, "sources.json's repository, not the config's own")
-        self.assertIn('commit-id: 5f23d6ea07a1b965c9f805c1dd5aab0a213b455b',
-                      (self.base / 'vol/tree/configs/packages/lttng-modules/lttng-modules.yaml').read_text())
+        self.assertIn(f'  url: {KERNEL_URL}\n', tree_yaml, "the config's own repository")
         self.assertEqual((self.src / 'configs/packages/kernel/linux.yaml').read_text(), LINUX_YAML, 'source untouched')
         first = self.debs(ws)
         self.assertEqual(first, ['app_1_arm64.deb', 'linux-headers-6.18.3-modalix_6.18.3-1_arm64.deb',
@@ -1620,10 +1610,18 @@ class Orchestration(unittest.TestCase):
         self.assertEqual([n for n in self.debs(ws) if n.startswith('smifb-')], [])
 
     def test_refusals_before_any_build(self):
-        ws = workspace(self.base)
-        (self.base / 'sources.json').write_text(json.dumps({**SOURCES, 'release': '3.0.1'}))
-        self.assertIn('pins sources for 3.0.1', dies(self.pib_package, ws, '-p', 'linux'))
+        ws = workspace(self.base, 'minimal')
+        (self.src / 'configs/packages/simaai-palette/codename').write_text('trixie\n')
+        self.assertIn("builds for suite 'trixie'", dies(self.pib_package, ws, '-p', 'linux'))
         self.assertFalse(self.log.exists(), 'sbp never ran')
+
+    def test_the_recipes_branch_is_the_default(self):
+        ws = workspace(self.base, 'minimal')
+        recipe = self.src / 'configs/packages/kernel/linux.yaml'
+        recipe.write_text(LINUX_YAML.replace('branch: master', 'branch: develop'))  # not the repository's HEAD
+        for argv in (('--dry-run',), ()):
+            self.pib_package(ws, '-p', 'linux', *argv)
+            self.assertIn(f'  branch: develop\n  commit-id: {self.tips["develop"]}\n', self.kernel_yaml(), argv)
 
     def test_custom_debs_change_only_when_everything_checks_out(self):
         ws = workspace(self.base, 'minimal')

@@ -24,7 +24,6 @@ import yaml
 
 from pib import cli
 
-SOURCES = Path("/usr/share/pib/sbp/sources.json")  # default sources (sbp/sources.json)
 # The image's own sbp and package configs (elxr/pkgbuild, elxr/configs/packages)
 BAKED_SRC = Path("/usr/share/pib/sbp-src")
 SBP_FILES = ("pkgbuild/sbp/cli.py", "configs/packages/packages.yaml")
@@ -70,7 +69,7 @@ PACKAGES   comma-separated: linux (the kernel), smifb, lttng (kernel-module pack
 -t TASKS   sbp tasks for the kernel, e.g. clean+ (default: what has not run yet)
 --kernel-url URL
            https URL of the kernel's git repository, e.g. your fork of SiMa.ai's (default:
-           https://github.com/SiMa-ai/simaai-linux.git, sbp/sources.json). The volume keeps a
+           https://github.com/SiMa-ai/simaai-linux.git, kernel/linux.yaml). The volume keeps a
            copy of it: the first build downloads all of it, later ones only what is new
 --kernel-ref REF
            branch or full commit of the kernel to build (default: master, or the branch
@@ -242,15 +241,9 @@ def set_source(path, name, target, branch, commit, url=None):
         cli.die(f"{path}: could not pin {name} to {' '.join(filter(None, (url, branch, commit)))}")
 
 
-def prepare_tree(src, target):
-    """A writable copy of configs/packages on the volume, with the sources of sbp/sources.json
-    pinned (for the kernel its repository and branch: pib package then pins the commit it
-    builds, resolve_kernel); sbp runs from it (its paths are relative to the tree root) and uses
-    the tool in src."""
-    sources = json.loads(SOURCES.read_text())
-    if (sources["release"], sources["codename"]) != (cli.container_release(), cli.container_codename()):
-        cli.die(f"sbp/sources.json pins sources for {sources['release']} {sources['codename']}, "
-                f"not this image's {cli.container_release()} {cli.container_codename()}")
+def prepare_tree(src):
+    """A writable copy of configs/packages on the volume, where resolve_kernel pins the kernel's
+    source; sbp runs from it (its paths are relative to the tree root) and uses the tool in src."""
     tree = work() / "tree"
     shutil.rmtree(tree, ignore_errors=True)
     shutil.copytree(src / "configs/packages", tree / "configs/packages", symlinks=True)
@@ -258,9 +251,7 @@ def prepare_tree(src, target):
     codename = (pk / "simaai-palette/codename").read_text().strip()
     if codename != cli.container_codename():
         cli.die(f"{src} builds for suite {codename!r}; this image is for {cli.container_codename()!r}")
-    for name, pin in sources["packages"].items():
-        set_source(pk / pin["config"], name, target, pin["branch"], pin.get("commit-id"), pin.get("url"))
-    return tree, sources
+    return tree
 
 
 BITBUCKET = re.compile(r"bitbucket\.org[:/]sima-ai/")  # SiMa.ai's, private: through a mirror only
@@ -437,12 +428,12 @@ def git_map(env, url, path):
                 "GIT_CONFIG_COUNT": str(n + 1)})
 
 
-def kernel_choice(a, pin, config):
+def kernel_choice(a, default_url):
     """The kernel source asked for: (URL for sbp's config, branch or commit or None, the repository
-    on the host or None). SiMa.ai's repository by default (sbp/sources.json, else the config's own
-    URL); --kernel-url or PIB_KERNEL_URL name another, PIB_KERNEL_SRC one on the host (the
-    launcher mounts its git directory read-only and sbp/setup.sh maps the URL
-    PIB_KERNEL_SRC_URL to it), and --kernel-ref or PIB_KERNEL_REF a branch or commit.
+    on the host or None). default_url (kernel/linux.yaml's) by default; --kernel-url or
+    PIB_KERNEL_URL name another, PIB_KERNEL_SRC one on the host (the launcher mounts its git
+    directory read-only and sbp/setup.sh maps the URL PIB_KERNEL_SRC_URL to it), and
+    --kernel-ref or PIB_KERNEL_REF a branch or commit.
     The flags win over the variables."""
     url, ref = a.kernel_url, a.kernel_ref
     if url is None and os.environ.get("PIB_KERNEL_URL"):
@@ -453,7 +444,7 @@ def kernel_choice(a, pin, config):
         check_ref("PIB_KERNEL_REF", ref)
     local = os.environ.get("PIB_KERNEL_SRC")
     if not local:
-        return url or pin.get("url") or str((cli.read_yaml(config).get("options") or {}).get("url", "")), ref, None
+        return url or default_url, ref, None
     if url:
         cli.die("PIB_KERNEL_SRC and a kernel URL (--kernel-url, PIB_KERNEL_URL) exclude each "
                 "other: unset one")
@@ -473,16 +464,17 @@ def uncommitted_word(commit):
               f"they are not built, only commit {commit[:12]}; commit them to build them", flush=True)
 
 
-def resolve_kernel(a, tree, sources, names, target):
+def resolve_kernel(a, tree, names, target):
     """Pin the kernel's sbp config to its source and to the one commit this run builds. Returns
     (branch, commit, how messages name the source, (url, path sbp must clone it from) or None). A
     branch is looked up now and built at its tip, so a branch that moved since the last build is
     a new source (built from scratch, build_kernel). Each source is resolved in a repository on
     this machine: PIB_KERNEL_SRC, SiMa.ai's Bitbucket mirror, or the volume's copy of a remote
     repository; a dry run asks the remote instead of fetching it."""
-    pin = sources["packages"][names["linux"]]
-    config = tree / "configs/packages" / pin["config"]
-    url, ref, local = kernel_choice(a, pin, config)
+    config = tree / "configs/packages" / CONFIGS["linux"]
+    opts = cli.read_yaml(config).get("options") or {}
+    recipe_branch = str(opts.get("branch", ""))
+    url, ref, local = kernel_choice(a, str(opts.get("url", "")))
     clone_from = None
     if local:
         what = "PIB_KERNEL_SRC"
@@ -493,11 +485,11 @@ def resolve_kernel(a, tree, sources, names, target):
                         "one out, or name a branch or commit with --kernel-ref or PIB_KERNEL_REF")
             check_ref("the branch checked out in PIB_KERNEL_SRC", head)
             ref = head
-        branch, commit = resolve_in(local, what, ref, head or pin["branch"])
+        branch, commit = resolve_in(local, what, ref, head or recipe_branch)
         uncommitted_word(commit)
     else:
         what = url
-        ref = ref or pin["branch"]
+        ref = ref or recipe_branch
         mirror = check_mirror(url)
         if mirror:
             name = Path(mirror).name
@@ -505,12 +497,12 @@ def resolve_kernel(a, tree, sources, names, target):
             hint = (f"; refresh the mirror on the host: git -C <mirrors>/{name} remote update"
                     + (f" (its origin is {origin})" if origin else ""))
             branch, commit = resolve_in(mirror, f"the mirror {name}", ref,
-                                        head_branch(mirror, f"the mirror {name}") or pin["branch"], hint)
+                                        head_branch(mirror, f"the mirror {name}") or recipe_branch, hint)
         elif a.dry_run:
-            branch, commit = ask_remote(url, ref, pin["branch"])
+            branch, commit = ask_remote(url, ref, recipe_branch)
         else:
             clone_from = fetch_kernel_repo(url)
-            branch, commit = resolve_in(clone_from, url, ref, default_branch(url) or pin["branch"])
+            branch, commit = resolve_in(clone_from, url, ref, default_branch(url) or recipe_branch)
     set_source(config, names["linux"], target, branch, commit, url)
     return branch, commit, what, ((url, str(clone_from)) if clone_from else None)
 
@@ -987,7 +979,7 @@ def cmd_package(argv):
         cfg = cli.load_config(ws)
     target = cfg["target"]
     src, src_name = source_tree()
-    tree, sources = prepare_tree(src, target)
+    tree = prepare_tree(src)
     # sbp gets the environment without pib's own kernel settings: they are in the kernel's config.
     env = {k: v for k, v in os.environ.items() if not k.startswith("PIB_KERNEL_")}
     env["PIB_PKGBUILD_SRC"] = str(src)  # for the sbp wrapper (sbp/sbp)
@@ -1012,7 +1004,7 @@ def cmd_package(argv):
     check_boot(tree, boot, src_name)
     commit = None
     if "linux" in picked:
-        branch, commit, where, clone_from = resolve_kernel(a, tree, sources, names, target)
+        branch, commit, where, clone_from = resolve_kernel(a, tree, names, target)
         print(f"pib: kernel: {where} {branch} @ {commit}")
         if clone_from:  # (url, the volume's copy of it): sbp clones the kernel from the copy
             git_map(env, *clone_from)

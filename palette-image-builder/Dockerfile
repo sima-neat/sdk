@@ -210,7 +210,7 @@ FROM pib-deps AS pib-package-tools
 # sbp loads its build modules only when a build asks, so the check below imports them all.
 COPY elxr/pkgbuild/ /usr/share/pib/sbp-src/pkgbuild/
 COPY elxr/configs/packages/ /usr/share/pib/sbp-src/configs/packages/
-COPY --chmod=644 sbp/distributions.in sbp/nginx.conf.in sbp/90-pib-sbp.pref sbp/sources.json \
+COPY --chmod=644 sbp/distributions.in sbp/nginx.conf.in sbp/90-pib-sbp.pref \
      /usr/share/pib/sbp/
 COPY --chmod=755 sbp/setup.sh /usr/local/lib/pib/sbp-setup
 COPY --chmod=755 sbp/sbp /usr/local/bin/sbp
