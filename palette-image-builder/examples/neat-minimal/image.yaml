@@ -4,7 +4,7 @@ base: minimal
 target: modalix
 slots: ab
 release: 3.0.1
-version: 3.0.1.7
+version: 3.0.1.8
 vendor: PIB Neat Example
 packages:
   add:
@@ -19,6 +19,8 @@ packages:
     - sima-lmm-core=0.6.2
     - python3-pyneat=0.6.2
     - wireguard-tools
+    - docker.io
+    - docker-cli
     - python3-pip
     - sima-cli=2.1.23
     - simaai-sentinel=0.2.0+45ae251879d6

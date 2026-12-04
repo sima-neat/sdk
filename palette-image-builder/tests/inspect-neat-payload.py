@@ -27,6 +27,8 @@ for name, expected in [('sima-neat', lock['neat']['version']),
     assert installed['version'] == expected, installed
     assert installed['origin'] == 'customer', installed
     print(f'PASS: signed manifest pins {name} {expected}')
+for name in ('docker.io', 'docker-cli', 'containerd', 'runc'):
+    assert any(p['name'] == name for p in manifest['packages']), name
 pkg = next(p for p in manifest['packages'] if p['name'] == 'pib-neat-minimal')
 assert pkg['version'] == '1.0.0' and pkg['origin'] == 'customer', pkg
 assert not any(p['name'] == 'pib-example-app' for p in manifest['packages'])
@@ -60,6 +62,15 @@ with tempfile.TemporaryDirectory() as tmp:
         'stat /etc/systemd/system/multi-user.target.wants/pib-example.service',
         str(root / 'rootfs.ext4')], capture_output=True, text=True, check=True).stdout
     assert 'symlink' in link and 'pib-example.service' in link, link
+    for unit in ('docker', 'containerd'):
+        link = subprocess.run(['debugfs', '-R',
+            f'stat /etc/systemd/system/multi-user.target.wants/{unit}.service',
+            str(root / 'rootfs.ext4')], capture_output=True, text=True, check=True).stdout
+        assert 'symlink' in link and f'{unit}.service' in link, link
+        path = f'/etc/systemd/system/{unit}.service.d/data.conf'
+        assert read(path) == (example / 'overlay' / path.lstrip('/')).read_text()
+    for path in ('/etc/docker/daemon.json', '/etc/containerd/config.toml'):
+        assert read(path) == (example / 'overlay' / path.lstrip('/')).read_text(), path
     app = subprocess.run(['debugfs', '-R', 'stat /usr/bin/pib-neat-minimal',
                           str(root / 'rootfs.ext4')], capture_output=True, text=True, check=True).stdout
     assert '0755' in app, app
@@ -107,6 +118,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'Run Neat applications' in summary
     assert 'pip ' in run('python3', '-m', 'pip', '--version')
     assert 'pip ' in run('pip', '--version')
+    assert 'Docker version' in run('docker', '--version')
+    run('dockerd', '--validate', '--config-file=/etc/docker/daemon.json')
+    assert 'containerd' in run('containerd', '--version')
+    assert 'runc version' in run('runc', '--version')
+    print('PASS: Docker engine/CLI, containerd and runc execute; storage config and service mount guards are present')
     assert 'No broken requirements found' in run('/opt/pib-example/venv/bin/python', '-m', 'pip', 'check')
     print('PASS: signed payload runs sima-cli, Sentinel, system Python PyNeat import, and pip dependency checks')
     ssh_unit = subprocess.run(['debugfs', '-R', 'stat /etc/systemd/system/multi-user.target.wants/ssh.service', str(root / 'rootfs.ext4')], capture_output=True, text=True, check=True).stdout

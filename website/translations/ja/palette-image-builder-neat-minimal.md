@@ -40,6 +40,17 @@ python3 -c 'import pyneat; print(pyneat)'
 systemctl is-active simaai-sentinel
 ```
 
+## DevKit でコンテナーを実行する
+
+Docker Engine、CLI、containerd、runc はインストール済みです。Docker と containerd は ext4 の `/data` パーティションがマウントされてから起動します。Docker は `overlay2` を使用し、イメージ、コンテナー、ボリュームを `/data/docker` に保存します。containerd は `/data/containerd` を使用します。コンテナーストレージはデータパーティションの容量を使用し、OverlayFS ルートファイルシステムとは分離されています。
+
+```bash
+sudo docker info
+sudo docker run --rm hello-world
+```
+
+テストにはレジストリへの接続が必要です。ARM64 コンテナーイメージを使用してください。Docker は `sudo` で実行します。イメージは `sima` に Docker グループのアクセス権を付与せず、デーモンを TCP で公開しません。CI はバイナリー、設定、サービス、カーネル機能を検証します。ボードの起動とコンテナーの実行には、別途ハードウェアでの検証が必要です。
+
 ## 本番環境と SSH
 
 公開例は **開発用イメージ**で、共通の `sima / edgeai` コンソール/SSH ログインを持ち、root パスワードはロックされています。既存の書き込み可能オーバーレイがこれらを上書きする場合があります。この認証情報と SSH 設定は本番用のセキュリティ設定ではありません。

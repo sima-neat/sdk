@@ -40,6 +40,17 @@ python3 -c 'import pyneat; print(pyneat)'
 systemctl is-active simaai-sentinel
 ```
 
+## 在 DevKit 上執行容器
+
+Docker Engine、CLI、containerd 和 runc 已預先安裝。Docker 和 containerd 會在 ext4 `/data` 分割區掛載後啟動。Docker 使用 `overlay2`，並將映像、容器和磁碟區儲存在 `/data/docker`；containerd 使用 `/data/containerd`。容器儲存會使用資料分割區空間，並與 OverlayFS 根檔案系統分開。
+
+```bash
+sudo docker info
+sudo docker run --rm hello-world
+```
+
+測試需要連線至映像登錄庫。請使用 ARM64 容器映像，並以 `sudo` 執行 Docker。此映像不會授予 `sima` 使用者 Docker 群組權限，也不會透過 TCP 公開常駐程式。CI 會檢查已封裝的執行檔、設定、服務及核心功能。板卡開機及容器執行仍需另行進行硬體驗證。
+
 ## 正式部署與 SSH
 
 發佈的範例是 **開發映像**，使用共用的 `sima / edgeai` 主控台/SSH 登入，root 密碼仍鎖定。既有可寫覆蓋層可能覆寫這些設定。這些開發認證與 SSH 設定不是正式環境的安全性設定。

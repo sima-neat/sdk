@@ -6,7 +6,7 @@ Neat Minimal is both a compact reference image for customizing Modalix systems a
 
 The image includes the WireGuard kernel module (`wireguard.ko`) and the `wireguard-tools` userspace package.
 
-This minimal eLxr image targets Platform 3.0.1 and includes Neat/PyNeat 0.6.2, sima-cli 2.1.23, pinned Sentinel, and system pip. The [source recipe](../palette-image-builder/examples/neat-minimal/README.md) records the version and artifact locks. CI (continuous integration) publishes the signed SWU (software update package), matching public `ca.crt`, package manifest, SBOM (software bill of materials), recipe/version lock, checksums, and download metadata as `sdk/neat-minimal`. Private signing keys are discarded.
+This minimal eLxr image targets Platform 3.0.1 and includes Neat/PyNeat 0.6.2, sima-cli 2.1.23, pinned Sentinel, system pip, and Docker Engine. The [source recipe](../palette-image-builder/examples/neat-minimal/README.md) records the version and artifact locks. CI (continuous integration) publishes the signed SWU (software update package), matching public `ca.crt`, package manifest, SBOM (software bill of materials), recipe/version lock, checksums, and download metadata as `sdk/neat-minimal`. Private signing keys are discarded.
 
 ## Download on the DevKit
 
@@ -39,6 +39,25 @@ sima-cli --version
 python3 -c 'import pyneat; print(pyneat)'
 systemctl is-active simaai-sentinel
 ```
+
+## Run containers on the DevKit
+
+Docker Engine, its CLI, containerd, and runc are preinstalled. Docker and
+containerd start after the ext4 `/data` partition is mounted. Docker uses
+`overlay2` and stores images, containers, and volumes in `/data/docker`;
+containerd uses `/data/containerd`. Container storage consumes data-partition
+space and is separate from the OverlayFS root filesystem.
+
+```bash
+sudo docker info
+sudo docker run --rm hello-world
+```
+
+The test needs registry connectivity. Use ARM64 container images. Run Docker
+with `sudo`; the image does not grant the `sima` user Docker group access or
+expose the daemon over TCP. CI checks the packaged binaries, configuration,
+services, and kernel features. Booting and running containers on a board remains
+a separate hardware validation step.
 
 ## Production deployment and SSH
 

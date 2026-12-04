@@ -52,6 +52,19 @@ def inspect(workspace, output):
         config = (tmp / 'kernel/boot' / ('config-' + release)).read_text()
         if 'CONFIG_WIREGUARD=m\n' not in config:
             raise ValueError('The built kernel did not enable WireGuard as a module')
+        # Check actual generated Kconfig values, including implied defaults.
+        docker_features = ('CGROUPS', 'MEMCG', 'CGROUP_PIDS', 'CGROUP_BPF', 'CPUSETS',
+                           'NAMESPACES', 'UTS_NS', 'IPC_NS', 'USER_NS', 'PID_NS', 'NET_NS',
+                           'SECCOMP', 'SECCOMP_FILTER', 'POSIX_MQUEUE', 'VETH', 'BRIDGE',
+                           'BRIDGE_NETFILTER', 'OVERLAY_FS', 'NF_CONNTRACK', 'NF_NAT',
+                           'NF_TABLES', 'NFT_COMPAT', 'IP_NF_FILTER', 'IP_NF_NAT',
+                           'IP_NF_TARGET_MASQUERADE', 'NETFILTER_XT_MATCH_ADDRTYPE',
+                           'NETFILTER_XT_MATCH_CONNTRACK')
+        enabled = {line.split('=', 1)[0] for line in config.splitlines()
+                   if line.endswith(('=y', '=m'))}
+        missing = [name for name in docker_features if 'CONFIG_' + name not in enabled]
+        if missing:
+            raise ValueError('Kernel lacks Docker features: ' + ', '.join(missing))
         module = next((tmp / 'kernel').rglob('wireguard.ko*'))
         relative = str(module.relative_to(tmp / 'kernel'))
         candidates = ['/' + relative, '/usr/' + relative] if relative.startswith('lib/') else ['/' + relative]
@@ -85,6 +98,7 @@ def inspect(workspace, output):
         report = {'swu': swu.name, 'swu_bytes': swu.stat().st_size, 'version': manifest['version'],
                   'packages': packages, 'kernel_record': record, 'wireguard_config': 'm',
                   'wireguard_module': relative, 'wireguard_vermagic': vermagic, 'wireguard_dependencies': dependencies,
+                  'docker_kernel_features': list(docker_features), 'docker_runtime_tested': False,
                   'wireguard_module_sha256': sha(module.read_bytes()), 'fit_sha256': sha(fit),
                   'module_matches_custom_package': True, 'rootfs_and_boot_fit_match_custom_package': True,
                   'desktop_packages_absent': True, 'fit_signature_verified': True, 'hardware_boot_tested': False, 'vpn_traffic_tested': False}

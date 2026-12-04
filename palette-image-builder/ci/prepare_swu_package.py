@@ -71,7 +71,7 @@ def prepare(workspace, output, source_sha):
     img_payloads = resources([output / p.name for p in inputs if p != swu], 'SHA256SUMS-img')
     metadata = {
         'name': 'neat-minimal', 'version': str(spec['version']), 'release': source_sha,
-        'description': 'Minimal Modalix eLxr image with Neat, PyNeat/pip, sima-cli, Sentinel and a custom WireGuard kernel',
+        'description': 'Minimal Modalix eLxr image with Neat, PyNeat/pip, sima-cli, Sentinel, Docker Engine and a custom WireGuard kernel',
         'platforms': [{'type': 'board', 'compatible_with': [spec['target']], 'version': str(spec['release'])}],
         'resources': [p.name for p in payloads],
         'resources-checksum': {p.name: checksum(p) for p in payloads},

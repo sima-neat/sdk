@@ -27,8 +27,10 @@ python3 -m pip --version
 SIMA_CLI_CHECK_FOR_UPDATE=0 sima-cli --version
 simaai-sentinel --version
 wg --version
+docker --version
 
 printf '\nRun Neat applications with system python3 or your compiled C++ executable.\n'
+printf 'Docker: check sudo docker info; run ARM64 containers with sudo docker run.\n'
 printf 'Use sima-cli --help for artifact and model tools.\n'
 printf 'Use simaai-sentinel status to inspect board monitoring.\n'
 printf 'WireGuard: inspect with modinfo wireguard; load with sudo modprobe wireguard.\n'

@@ -2,7 +2,7 @@
 
 Neat Minimal is both a compact image-customization example and a usable starting
 point for working with the Neat Library on Modalix. It includes the Neat C++
-runtime, system-Python PyNeat, sima-cli, monitoring, and a custom kernel with
+runtime, system-Python PyNeat, sima-cli, monitoring, Docker Engine, and a custom kernel with
 WireGuard enabled as a module. Compile C++ applications with Palette SDK; this
 image runs the resulting applications and does not include the full SDK or a
 desktop stack, tutorials, or models.
@@ -14,11 +14,12 @@ desktop stack, tutorials, or models.
 | sima-cli | 2.1.23 |
 | Sentinel | 0.2.0+45ae251879d6 |
 | Custom Modalix kernel | `kernel.json` pins the upstream commit; `CONFIG_WIREGUARD=m` |
+| Docker Engine and CLI | `docker.io` and `docker-cli`; dependencies include `containerd` and `runc` |
 | WireGuard userspace | `wireguard-tools` from the authenticated release repositories |
 
 `versions.json` records immutable runtime artifact URLs and SHA-256 checksums,
 including Python wheels. APT-resolved package versions, including NumPy and
-wireguard-tools, are recorded in the output manifest. Neat requires Platform
+wireguard-tools and Docker, are recorded in the output manifest. Neat requires Platform
 3.0.1; the example Dockerfile selects that platform for both image assembly and
 kernel package builds. It uses the same public agate repository and board
 configuration without bypassing Neat's platform check.
@@ -127,6 +128,8 @@ sima-cli --version
 python3 -c 'import pyneat; print(pyneat)'
 python3 -m pip --version
 systemctl status simaai-sentinel
+sudo docker info
+sudo docker run --rm hello-world
 uname -r
 modinfo wireguard
 sudo modprobe wireguard
@@ -138,6 +141,15 @@ sudo ip link delete wg-pib-test
 
 Use an unused interface name. Module loading and interface creation are separate
 from peer configuration, routing, and end-to-end VPN traffic qualification.
+
+Docker and containerd start automatically after `/data` is mounted. Docker uses
+`overlay2` with `/data/docker` on the ext4 data partition, rather than the
+OverlayFS root; containerd stores its state in `/data/containerd`. Image layers,
+containers, and volumes use data-partition space. The `hello-world` check needs
+registry connectivity and tests an ARM64 container on the board. Use `sudo` for
+Docker; the example does not add `sima` to the Docker group or expose a TCP API.
+CI validates packaged binaries, configuration, enabled services, and kernel
+features; it does not replace a board boot and container networking test.
 
 ## Production deployment
 

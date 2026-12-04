@@ -33,6 +33,12 @@ print("System PyNeat", m.version("pyneat"))
 '
 chroot "$root" python3 -m pip --version
 chroot "$root" simaai-sentinel --version
+# Validate binaries/config without starting daemons in the build container.
+chroot "$root" docker --version
+chroot "$root" dockerd --validate --config-file=/etc/docker/daemon.json
+chroot "$root" containerd --version
+chroot "$root" runc --version
+systemctl --root="$root" enable docker.service containerd.service
 # Distinguish platform compatibility from the four-part SWU/image version.
 platform=$(chroot "$root" /opt/pib-example/venv/bin/python -c 'import json; print(json.load(open("/usr/share/pib-example/versions.json"))["platform"])')
 sed -i "s/^DISTRO_VERSION = .*/DISTRO_VERSION = $platform/" "$root/etc/buildinfo"
