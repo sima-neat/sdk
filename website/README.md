@@ -89,8 +89,9 @@ pushes and manual dispatches on other refs do not publish.
 
 ## Reader paths
 
-The published menu contains four pages, in order: Palette SDK System Stack,
-Custom Image Workflow, Example Image, and Palette Image Builder Reference.
+The published menu contains Palette SDK System Stack, Custom Image Workflow,
+Build Kernel Packages, Example Image (with Neat Minimal beneath it), and
+Palette Image Builder Reference.
 The workflow explains the general lifecycle; the example owns the runnable sample
 recipe; the reference owns technical rules and troubleshooting. The lower-level
 system-software draft remains in the repository but is excluded from publication.

@@ -3,5 +3,7 @@
 ARG PIB_BASE_IMAGE=ghcr.io/sima-neat/palette-image-builder-develop:latest
 FROM ${PIB_BASE_IMAGE}
 COPY examples/neat-minimal/ /usr/share/pib/examples/neat-minimal/
-RUN chmod -R go-w /usr/share/pib/examples/neat-minimal && \
-    python3 -c 'import json; from pathlib import Path; p=Path("/usr/share/pib/examples/neat-minimal/versions.json"); Path("/etc/pib-release").write_text(json.loads(p.read_text())["platform"] + "\n")'
+RUN chmod -R go-w /usr/share/pib/examples/neat-minimal
+# Use a script rather than a RUN heredoc so the platform selection also runs
+# on Docker hosts using the legacy builder.
+RUN python3 /usr/share/pib/examples/neat-minimal/configure-builder.py

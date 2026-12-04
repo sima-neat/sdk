@@ -1,26 +1,38 @@
 {
   "uk": {
-    "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "bf10470f9f235cd4332bedc70356f2faff2fcca9602884ece109f240b7058a6f",
-    "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
-    "palette-image-builder-reference.md": "f3f1a05b9777a9f186e00229237fdfec3a988cbe016db2b861c26fb21748cad4"
+    "sdk-architecture.md": "482f4b17a44cd2ec68ade5f46c25d26e6a74b4ed9c13082613ddd58217151588",
+    "palette-image-builder.md": "00b64ac2b32c812007d4cc81c3ee501ce4cbc8dfc17d0743b4aa5b697a815b32",
+    "palette-image-builder-example.md": "466c6d62b30c7df119703aa8346fc6b45e7dfd0359e37a3abfe5f4fcf792bd78",
+    "palette-image-builder-reference.md": "4f1188250f3d342cee0c09332dfd81922271a1dcc57cf270a8d4b850154cf761",
+    "palette-image-builder-neat-minimal.md": "17da7be04a1f33a692b3a972a8662d91afdb55bfcb18c995637ecd5fa3a1bd5b",
+    "palette-image-builder-kernel.md": "2d016cac7e3d105a91747630dc506d3cefa2a41a8142ce29494cde9400a29380",
+    "palette-image-builder-flashing.md": "1ae116f7ede9b28b479e06a65da2df0abc4a7de9caaf2faf19cf922023077321"
   },
   "ja": {
-    "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "bf10470f9f235cd4332bedc70356f2faff2fcca9602884ece109f240b7058a6f",
-    "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
-    "palette-image-builder-reference.md": "f3f1a05b9777a9f186e00229237fdfec3a988cbe016db2b861c26fb21748cad4"
+    "sdk-architecture.md": "482f4b17a44cd2ec68ade5f46c25d26e6a74b4ed9c13082613ddd58217151588",
+    "palette-image-builder.md": "00b64ac2b32c812007d4cc81c3ee501ce4cbc8dfc17d0743b4aa5b697a815b32",
+    "palette-image-builder-example.md": "466c6d62b30c7df119703aa8346fc6b45e7dfd0359e37a3abfe5f4fcf792bd78",
+    "palette-image-builder-reference.md": "4f1188250f3d342cee0c09332dfd81922271a1dcc57cf270a8d4b850154cf761",
+    "palette-image-builder-neat-minimal.md": "17da7be04a1f33a692b3a972a8662d91afdb55bfcb18c995637ecd5fa3a1bd5b",
+    "palette-image-builder-kernel.md": "2d016cac7e3d105a91747630dc506d3cefa2a41a8142ce29494cde9400a29380",
+    "palette-image-builder-flashing.md": "1ae116f7ede9b28b479e06a65da2df0abc4a7de9caaf2faf19cf922023077321"
   },
   "ko": {
-    "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "bf10470f9f235cd4332bedc70356f2faff2fcca9602884ece109f240b7058a6f",
-    "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
-    "palette-image-builder-reference.md": "f3f1a05b9777a9f186e00229237fdfec3a988cbe016db2b861c26fb21748cad4"
+    "sdk-architecture.md": "482f4b17a44cd2ec68ade5f46c25d26e6a74b4ed9c13082613ddd58217151588",
+    "palette-image-builder.md": "00b64ac2b32c812007d4cc81c3ee501ce4cbc8dfc17d0743b4aa5b697a815b32",
+    "palette-image-builder-example.md": "466c6d62b30c7df119703aa8346fc6b45e7dfd0359e37a3abfe5f4fcf792bd78",
+    "palette-image-builder-reference.md": "4f1188250f3d342cee0c09332dfd81922271a1dcc57cf270a8d4b850154cf761",
+    "palette-image-builder-neat-minimal.md": "17da7be04a1f33a692b3a972a8662d91afdb55bfcb18c995637ecd5fa3a1bd5b",
+    "palette-image-builder-kernel.md": "2d016cac7e3d105a91747630dc506d3cefa2a41a8142ce29494cde9400a29380",
+    "palette-image-builder-flashing.md": "1ae116f7ede9b28b479e06a65da2df0abc4a7de9caaf2faf19cf922023077321"
   },
   "zh-Hant": {
-    "sdk-architecture.md": "d490410b7fd649a912919c145d5d7da5cc847b3471e383a525f36fcf85b7d38f",
-    "palette-image-builder.md": "bf10470f9f235cd4332bedc70356f2faff2fcca9602884ece109f240b7058a6f",
-    "palette-image-builder-example.md": "4593216333851e9c316be5d7e00ccbdb46804a11cd66dff589dbe99fdb13c23e",
-    "palette-image-builder-reference.md": "f3f1a05b9777a9f186e00229237fdfec3a988cbe016db2b861c26fb21748cad4"
+    "sdk-architecture.md": "482f4b17a44cd2ec68ade5f46c25d26e6a74b4ed9c13082613ddd58217151588",
+    "palette-image-builder.md": "00b64ac2b32c812007d4cc81c3ee501ce4cbc8dfc17d0743b4aa5b697a815b32",
+    "palette-image-builder-example.md": "466c6d62b30c7df119703aa8346fc6b45e7dfd0359e37a3abfe5f4fcf792bd78",
+    "palette-image-builder-reference.md": "4f1188250f3d342cee0c09332dfd81922271a1dcc57cf270a8d4b850154cf761",
+    "palette-image-builder-neat-minimal.md": "17da7be04a1f33a692b3a972a8662d91afdb55bfcb18c995637ecd5fa3a1bd5b",
+    "palette-image-builder-kernel.md": "2d016cac7e3d105a91747630dc506d3cefa2a41a8142ce29494cde9400a29380",
+    "palette-image-builder-flashing.md": "1ae116f7ede9b28b479e06a65da2df0abc4a7de9caaf2faf19cf922023077321"
   }
 }

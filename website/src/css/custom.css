@@ -122,3 +122,6 @@ a:focus-visible, button:focus-visible {outline: 3px solid var(--ifm-color-primar
 [data-theme='dark'] a:has(> img[src$='#gh-light-mode-only']) {display: none;}
 
 .theme-doc-markdown img[src*='/img/diagrams/'] {width: 100%; height: auto;}
+
+.sdk-example-links {grid-column: 2; margin: 0; padding-left: 1.2rem;}
+@media (max-width: 900px) {.sdk-example-links {grid-column: 1;}}

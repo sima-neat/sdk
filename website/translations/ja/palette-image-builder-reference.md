@@ -4,7 +4,7 @@
 
 ## インストール
 
-標準のインストールコマンドは `sima-cli neat install sdk/pib` です。選択した SDK 公開物の `pib/` メタデータから検証済みマルチプラットフォームイメージを取得し、ホストランチャーをインストールします。Python は sima-cli の環境を使用し、ビルドツールはコンテナ内にあります。既定は main で、`sdk/pib@develop` や `sdk/pib@<release>` で別の公開物を選択できます。
+標準のインストールコマンドは `sima-cli neat install sdk/pib` です。選択した SDK (software development kit) 公開物の `pib/` メタデータから検証済みマルチプラットフォームイメージを取得し、ホストランチャーをインストールします。Python は sima-cli の環境を使用し、ビルドツールはコンテナ内にあります。既定は main で、`sdk/pib@develop` や `sdk/pib@<release>` で別の公開物を選択できます。
 
 Windows では Docker Desktop を Linux コンテナモードにして PowerShell から実行します。インストーラーは `pib.cmd` を作成し、ユーザー PATH を更新します。Linux/macOS では `~/.local/bin` にインストールし、必要に応じてシェルプロファイルを更新します。いずれも amd64/arm64 イメージを自動選択します。Linux Docker ホストはループデバイス、device-mapper、binfmt_misc のカーネル機能を提供する必要があり、デスクトップ VM でも同様です。`pib doctor` で確認します。完全なイメージ作成はネイティブ Linux x86/ARM と Apple Silicon/Colima で検証済みです。Windows のインストーラーテストは、Windows 上の完全なイメージ作成を保証するものではありません。
 
@@ -22,7 +22,7 @@ pib doctor
 ```
 
 
-x86 イメージにはエミュレーターが含まれます。特権 PIB の起動時に、動作する ARM64 ハンドラーがなければ Docker ホストの Linux カーネルに登録します。既存の動作するハンドラーは保持され、ネイティブ ARM64 では登録不要です。Docker ホスト再起動後の再登録も自動です。ホストにパッケージをインストールしません。
+x86 イメージにはエミュレーターが含まれます。特権 PIB (Palette Image Builder) の起動時に、動作する ARM64 ハンドラーがなければ Docker ホストの Linux カーネルに登録します。既存の動作するハンドラーは保持され、ネイティブ ARM64 では登録不要です。Docker ホスト再起動後の再登録も自動です。ホストにパッケージをインストールしません。
 
 ## 環境変数
 
@@ -32,14 +32,14 @@ x86 イメージにはエミュレーターが含まれます。特権 PIB の�
 |---|---|---|
 | `PIB_IMAGE` | 全コマンド | インストール済みコンテナをタグまたはダイジェストで上書き。 |
 | `PIB_CREDENTIALS` | `pib build` | `root:<hash>` と `sima:<hash>` のハッシュファイル。未指定の新規イメージは両パスワードをロックします。既存ボードは永続オーバーレイに認証情報を保持する場合があります。 |
-| `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | 外部署名鍵と証明書。鍵は `pkcs11:` URI も使用可能。既定はプロジェクト設定で、証明書はイメージの信頼する CA に連鎖する必要があります。 |
+| `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | 外部署名鍵と証明書。鍵は `pkcs11:` URI も使用可能。既定はプロジェクト設定で、証明書はイメージの信頼する CA (certificate authority) に連鎖する必要があります。 |
 | `PIB_CONFIGS` | `pib init` | 上級者向け：同梱設定に代わる外部イメージ設定ディレクトリ。 |
 | `PIB_PCSCD_DIR` | 署名コマンド | pcscd ソケットのディレクトリ。既定 `/run/pcscd`。Linux コンテナからアクセス可能なソケットが必要。 |
 | `PIB_DEB_CACHE` | `pib build`, `pib shell` | Debian ダウンロードのホストキャッシュ。毎回、認証済みメタデータのハッシュとサイズで検証。 |
 | `PIB_KERNEL_URL`, `PIB_KERNEL_REF` | `pib package` | 実行のたびにビルドするカーネルリポジトリ（認証情報を含まない https URL）と、そのブランチまたはコミット。`--kernel-url` と `--kernel-ref` は、1 回の実行に限りこれらを上書きします。 |
 | `PIB_KERNEL_SRC` | `pib package` | 独自のカーネルを含むホスト上の Git リポジトリ（チェックアウトまたはベアリポジトリ）。読み取り専用でマウントされます。非公開リポジトリや、どこにもプッシュしていないコミットに使用します。 |
-| `PIB_PKGBUILD_SRC` | `pib package` | sbp（`pkgbuild/`）とそのパッケージ設定（`configs/packages/`）を含むチェックアウト。PIB イメージ内のものの代わりに使用されます。マウントされるのはこの 2 つのディレクトリだけで、読み取り専用です。 |
-| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | 並列コンパイルのジョブ数。コンパイラーキャッシュのサイズ（既定 `5G`）。sbp の作業ツリー、パッケージリポジトリ、キャッシュ用の Docker ボリューム（既定 `pib-package-<uid>`）。 |
+| `PIB_PKGBUILD_SRC` | `pib package` | パッケージビルドツール（`pkgbuild/`）とパッケージ設定（`configs/packages/`）を含むチェックアウト。PIB イメージ内のものの代わりに使用されます。マウントされるのはこの 2 つのディレクトリだけで、読み取り専用です。 |
+| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | 並列コンパイルのジョブ数。コンパイラーキャッシュのサイズ（既定 `5G`）。パッケージビルドの作業ツリー、パッケージリポジトリ、キャッシュ用の Docker ボリューム（既定 `pib-package-<uid>`）。 |
 
 ## コマンド
 
@@ -61,7 +61,7 @@ pib build --sign
 | `pib init DIR --flavor minimal` | プロジェクト作成。minimal、palette を選択可能 |
 | `pib init DIR --example custom-image` | 完全なサンプル定義と入力のコピー |
 | `pib shell` | 現在のプロジェクトをマウントしたコンテナシェルを開く |
-| `pib keys init --cn NAME` | CA、SWU リーフ証明書、Debian 署名情報の生成 |
+| `pib keys init --cn NAME` | CA、SWU (software update package) リーフ証明書、Debian 署名情報の生成 |
 | `pib keys renew --cn NAME` | 同じ CA でリーフ証明書を更新 |
 | `pib keys fit` | `pib package` がビルドするカーネル FIT イメージに署名する鍵ペアの生成 |
 | `pib package -p linux` | カーネルと palette のカーネルモジュールパッケージをビルドし、`custom-debs/` に出力 |
@@ -158,15 +158,15 @@ systemctl --root="$1" enable my-app.service
 
 カスタム Debian パッケージには、`image.yaml` の `debs.key` で受け入れられる分離署名が必要です。`pib sign-debs` は生成した Debian 署名鍵を使用します。既存の GPG 識別情報を使用する場合は、公開鍵を `keys/debs-signing.asc` にエクスポートし、外部でパッケージに署名してビルド前に `pib verify-debs` を実行します。
 
-カーネルは特別な扱いです。`configs/images/image-params.yaml` にあるリリースのカーネルパッケージ名を維持します。PIB はそのカーネルを自動選択し、インストール済みカーネルは 1 つである必要があります。`pib package` は、こうしたカーネルパッケージを SiMa のカーネルソースまたは独自のカーネルソースからビルドします。[カーネルのビルド](#building-the-kernel)を参照してください。ローカルの tRoot、ATF、U-Boot 置換パッケージは拒否されます。パッケージの U-Boot は `fip.bin` 内のものと一致する必要があります。
+カーネルは特別な扱いです。`configs/images/image-params.yaml` にあるリリースのカーネルパッケージ名を維持します。PIB はそのカーネルを自動選択し、インストール済みカーネルは 1 つである必要があります。`pib package` は、こうしたカーネルパッケージを SiMa のカーネルソースまたは独自のカーネルソースからビルドします。[カーネルのビルド](#building-the-kernel)を参照してください。ローカルの tRoot、ATF (Arm Trusted Firmware)、U-Boot 置換パッケージは拒否されます。パッケージの U-Boot は `fip.bin` 内のものと一致する必要があります。
 
-`swu.description` と `swu.script` を指定すると、更新手順を置き換えられます。最初に `configs/images/files/` のリリース既定値をコピーしてください。バージョン・ハードウェア互換性のプレースホルダー、ハッシュ、必須のブート/SBOM メンバーを保持します。これらはインストール時にボードで動くため、復旧可能なボードで変更を試してください。
+`swu.description` と `swu.script` を指定すると、更新手順を置き換えられます。最初に `configs/images/files/` のリリース既定値をコピーしてください。バージョン・ハードウェア互換性のプレースホルダー、ハッシュ、必須のブート/SBOM (software bill of materials) メンバーを保持します。これらはインストール時にボードで動くため、復旧可能なボードで変更を試してください。
 
 `--dev` は一時的な署名情報を使用し、通常配布用の `--sign` と併用できません。開発用に生成する顧客 CA/リーフ鍵と `--dev` モードは別のものです。
 
 ## カーネルをビルドする
 
-`pib package` は、SiMa のパッケージビルダーである sbp を使い、SiMa の公開カーネルソースまたは独自のカーネルソースから Modalix カーネルをビルドして、カーネルの Debian パッケージを `custom-debs/` に置きます。palette プロジェクトでは、palette イメージに含まれるカーネルモジュールパッケージである smifb と lttng-modules も、そのカーネル向けに再ビルドします。PIB イメージには、これらのビルドで使用する ARM64 クロスツールチェーンが含まれています。そのため、イメージは約 0.6 GB 大きくなります。
+`pib package` は、内蔵のパッケージビルドツールを使い、SiMa の公開カーネルソースまたは独自のカーネルソースから Modalix カーネルをビルドして、カーネルの Debian パッケージを `custom-debs/` に置きます。palette プロジェクトでは、palette イメージに含まれるカーネルモジュールパッケージである smifb と lttng-modules も、そのカーネル向けに再ビルドします。PIB イメージには、これらのビルドで使用する ARM64 クロスツールチェーンが含まれています。そのため、イメージは約 0.6 GB 大きくなります。
 
 ```bash
 pib keys fit
@@ -188,7 +188,7 @@ pib build --sign
 
 リリースのカーネルバージョン（6.18.3）、その `simaai_modalix_defconfig` 設定、および SiMa の FIT パッケージングを維持してください。イメージにはリリースのカーネルパッケージ名のパッケージだけがインストールされるため、別のバージョンは除外されます。FIT（`boot/fitImage`）を含まないカーネルパッケージは、プレーンなカーネルイメージとして署名なしで起動し、`pib package` はこれについて警告します。また、カーネルの SiMa 固有ヘッダーをリリースのヘッダーと比較し、異なる場合は警告します。カメラ ISP や MLA ランタイムなど、SiMa のビルド済みソフトウェアはリリースのヘッダーを使ってビルドされています。現在、`master` ブランチには SiMa の 3.0 カーネルがあります。このカーネルには FIT パッケージングとリリースのヘッダーが含まれているため、どちらの警告も表示されません。
 
-カーネルのビルドには約 30 分かかり、Docker ボリューム `pib-package-<uid>` 内で 6-8 GB を使用します。PIB イメージには sbp とそのパッケージ設定が含まれています。別のチェックアウト（`pkgbuild/` と `configs/packages/`）でビルドするには、`PIB_PKGBUILD_SRC` を設定してください。
+カーネルのビルドには約 30 分かかり、Docker ボリューム `pib-package-<uid>` 内で 6-8 GB を使用します。PIB イメージには パッケージビルドツールとパッケージ設定が含まれています。別のチェックアウト（`pkgbuild/` と `configs/packages/`）でビルドするには、`PIB_PKGBUILD_SRC` を設定してください。
 
 ## 署名
 
@@ -212,7 +212,13 @@ PKCS#11 には `pib sign --pkcs11 'pkcs11:...' --cert keys/swu-signing.crt` を�
 
 ## ボードへのアクセス
 
-新しいイメージを書き込む前に、認証情報か許可済み SSH 鍵を設定します。root と sima のパスワードハッシュを指定する場合は、保護された資格情報ファイルをプロジェクト外に作成し、`PIB_CREDENTIALS` で指定します。
+:::warning 開発時のみのアクセス
+
+以下のパスワードおよび SSH アクセスの例は開発用です。本番用イメージには、ボードへのローカルまたはリモートアクセスに使う共通のパスワードや共通の SSH 認証用公開鍵を組み込まないでください。本番では、製品側から信頼できるサービスへの認証済み接続を開始し、そのサービスで適用するアクセス制御を通じてデバイスを管理する設計にしてください。
+
+:::
+
+新しいイメージを書き込む前に、認証情報か許可済み SSH (Secure Shell) 鍵を設定します。root と sima のパスワードハッシュを指定する場合は、保護された資格情報ファイルをプロジェクト外に作成し、`PIB_CREDENTIALS` で指定します。
 
 ```bash
 mkdir -p ../secure
@@ -235,6 +241,10 @@ chmod 600 overlay/root/.ssh/authorized_keys
 ```
 
 `PIB_CREDENTIALS` で root パスワードを設定しても、SSH の root パスワード認証は無効です。1 行につき 1 公開鍵を許可します。展開後は許可済み鍵で `ssh root@<board-address>` を使用できます。既存ボードでは永続オーバーレイに SSH 設定が残る場合があります。
+
+## netboot による初回書き込み
+
+対応する SiMa 復旧ファイルの準備と PIB ディスクイメージの書き込みは、[ボードの初回書き込み](palette-image-builder-flashing.md)を参照してください。
 
 ## SWU をインストールする
 

@@ -4,7 +4,7 @@
 
 ## 설치
 
-표준 설치 명령은 `sima-cli neat install sdk/pib`입니다. 선택한 SDK 배포의 `pib/` 메타데이터를 읽어 검증된 멀티플랫폼 이미지를 가져오고 이식 가능한 호스트 런처를 설치합니다. Python은 sima-cli 환경을 사용하고 빌드 도구는 컨테이너에 남습니다. 기본 대상은 main이며 `sdk/pib@develop`과 `sdk/pib@<release>`로 다른 배포를 선택합니다.
+표준 설치 명령은 `sima-cli neat install sdk/pib`입니다. 선택한 SDK (software development kit) 배포의 `pib/` 메타데이터를 읽어 검증된 멀티플랫폼 이미지를 가져오고 이식 가능한 호스트 런처를 설치합니다. Python은 sima-cli 환경을 사용하고 빌드 도구는 컨테이너에 남습니다. 기본 대상은 main이며 `sdk/pib@develop`과 `sdk/pib@<release>`로 다른 배포를 선택합니다.
 
 Windows에서는 Docker Desktop의 Linux 컨테이너 모드와 PowerShell을 사용하세요. 설치 프로그램은 `pib.cmd` 진입점을 만들고 사용자 PATH를 갱신합니다. Linux/macOS에서는 `~/.local/bin`에 설치하고 필요하면 셸 프로필을 갱신합니다. amd64/arm64 이미지는 자동 선택됩니다. Linux Docker 호스트는 루프 장치, device-mapper, binfmt_misc 커널 기능을 지원해야 하며 데스크톱 VM도 이를 제공해야 합니다. `pib doctor`가 확인합니다. 전체 이미지 생성은 네이티브 Linux x86/ARM과 Apple Silicon/Colima에서 검증되었습니다. Windows 설치 테스트는 Windows 전체 이미지 생성 검증이 아닙니다.
 
@@ -22,7 +22,7 @@ pib doctor
 ```
 
 
-x86 이미지에는 에뮬레이터가 포함됩니다. 특권 PIB 시작 시 정상 ARM64 핸들러가 없으면 Docker 호스트의 Linux 커널에 등록합니다. 기존 정상 핸들러는 유지하고 네이티브 ARM64에서는 등록하지 않습니다. Docker 호스트 재부팅 뒤에도 자동 재설정됩니다. 호스트에 패키지를 설치하지 않습니다.
+x86 이미지에는 에뮬레이터가 포함됩니다. 특권 PIB (Palette Image Builder) 시작 시 정상 ARM64 핸들러가 없으면 Docker 호스트의 Linux 커널에 등록합니다. 기존 정상 핸들러는 유지하고 네이티브 ARM64에서는 등록하지 않습니다. Docker 호스트 재부팅 뒤에도 자동 재설정됩니다. 호스트에 패키지를 설치하지 않습니다.
 
 ## 환경 변수
 
@@ -32,14 +32,14 @@ x86 이미지에는 에뮬레이터가 포함됩니다. 특권 PIB 시작 시 �
 |---|---|---|
 | `PIB_IMAGE` | 모든 명령 | 태그 또는 다이제스트로 설치된 컨테이너 이미지를 재정의합니다. |
 | `PIB_CREDENTIALS` | `pib build` | `root:<hash>`, `sima:<hash>` 암호 해시 파일. 미설정 시 새 이미지는 두 암호를 잠급니다. 기존 보드는 영구 오버레이에 인증 정보를 유지할 수 있습니다. |
-| `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | 외부 서명 키와 인증서. 키는 `pkcs11:` URI도 가능합니다. 기본값은 프로젝트 설정이며 인증서는 이미지가 신뢰하는 CA로 연결되어야 합니다. |
+| `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | 외부 서명 키와 인증서. 키는 `pkcs11:` URI도 가능합니다. 기본값은 프로젝트 설정이며 인증서는 이미지가 신뢰하는 CA (certificate authority)로 연결되어야 합니다. |
 | `PIB_CONFIGS` | `pib init` | 고급: 내장 설정 대신 외부 이미지 설정 디렉터리를 사용합니다. |
 | `PIB_PCSCD_DIR` | 서명 명령 | pcscd 소켓 폴더. 기본값 `/run/pcscd`. Linux 컨테이너에서 소켓에 접근할 수 있어야 합니다. |
 | `PIB_DEB_CACHE` | `pib build`, `pib shell` | 검증된 Debian 다운로드의 호스트 캐시. 매 빌드마다 인증된 메타데이터의 해시와 크기를 검사합니다. |
 | `PIB_KERNEL_URL`, `PIB_KERNEL_REF` | `pib package` | 실행할 때마다 빌드할 커널 저장소(인증 정보가 없는 https URL)와 브랜치 또는 커밋. `--kernel-url`과 `--kernel-ref`는 한 번의 실행에 한해 이 값을 재정의합니다. |
 | `PIB_KERNEL_SRC` | `pib package` | 사용자 커널이 담긴 호스트의 Git 저장소(체크아웃 또는 bare 저장소). 읽기 전용으로 마운트됩니다. 비공개 저장소나 어디에도 푸시하지 않은 커밋에 사용하세요. |
-| `PIB_PKGBUILD_SRC` | `pib package` | sbp(`pkgbuild/`)와 sbp의 패키지 설정(`configs/packages/`)이 들어 있는 체크아웃. PIB 이미지에 포함된 것 대신 사용됩니다. 이 두 디렉터리만 읽기 전용으로 마운트됩니다. |
-| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | 병렬 컴파일 작업 수. 컴파일러 캐시 크기(기본값 `5G`). sbp의 작업 트리, 패키지 저장소, 캐시를 위한 Docker 볼륨(기본값 `pib-package-<uid>`). |
+| `PIB_PKGBUILD_SRC` | `pib package` | 패키지 빌드 도구(`pkgbuild/`)와 패키지 설정(`configs/packages/`)이 들어 있는 체크아웃. PIB 이미지에 포함된 것 대신 사용됩니다. 이 두 디렉터리만 읽기 전용으로 마운트됩니다. |
+| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | 병렬 컴파일 작업 수. 컴파일러 캐시 크기(기본값 `5G`). 패키지 빌드 작업 트리, 패키지 저장소, 캐시를 위한 Docker 볼륨(기본값 `pib-package-<uid>`). |
 
 ## 명령
 
@@ -61,9 +61,9 @@ pib build --sign
 | `pib init DIR --flavor minimal` | 프로젝트 생성. minimal, palette 지원 |
 | `pib init DIR --example custom-image` | 완전한 샘플 명세와 입력 복사 |
 | `pib shell` | 현재 프로젝트를 마운트한 컨테이너 셸 열기 |
-| `pib keys init --cn NAME` | CA, SWU 리프 인증서, Debian 서명 정보 생성 |
+| `pib keys init --cn NAME` | CA, SWU (software update package) 리프 인증서, Debian 서명 정보 생성 |
 | `pib keys renew --cn NAME` | 같은 CA로 리프 인증서 갱신 |
-| `pib keys fit` | `pib package`가 빌드한 커널 FIT 이미지를 서명하는 키 쌍 생성 |
+| `pib keys fit` | `pib package`가 빌드한 커널 FIT (Flattened Image Tree) 이미지를 서명하는 키 쌍 생성 |
 | `pib package -p linux` | 커널, 그리고 palette의 커널 모듈 패키지를 `custom-debs/`에 빌드 |
 | `pib sign-debs` / `pib verify-debs` | 사용자 지정 Debian 패키지 서명/검사 |
 | `pib build [--sign] [--supplier NAME]` | 빌드하고 선택적으로 서명 및 검증 |
@@ -158,15 +158,15 @@ systemctl --root="$1" enable my-app.service
 
 사용자 지정 Debian 패키지는 `image.yaml`의 `debs.key`로 검증할 수 있는 분리 서명이 필요합니다. `pib sign-debs`는 생성한 Debian 서명 키를 사용합니다. 기존 GPG 서명 정보를 쓰려면 공개 키를 `keys/debs-signing.asc`로 내보내고 외부에서 패키지를 서명한 뒤 빌드 전에 `pib verify-debs`를 실행하세요.
 
-커널 패키지는 특별 취급됩니다. `configs/images/image-params.yaml`에 있는 릴리스 커널 패키지 이름을 유지하세요. PIB가 자동 선택하며 설치된 커널은 하나여야 합니다. `pib package`는 SiMa의 커널 소스나 사용자의 커널 소스로 이러한 패키지를 빌드합니다. [커널 빌드](#building-the-kernel)를 참조하세요. 로컬 tRoot, ATF, U-Boot 교체 패키지는 거부합니다. 패키지 U-Boot는 `fip.bin` 내부 U-Boot와 일치해야 합니다.
+커널 패키지는 특별 취급됩니다. `configs/images/image-params.yaml`에 있는 릴리스 커널 패키지 이름을 유지하세요. PIB가 자동 선택하며 설치된 커널은 하나여야 합니다. `pib package`는 SiMa의 커널 소스나 사용자의 커널 소스로 이러한 패키지를 빌드합니다. [커널 빌드](#building-the-kernel)를 참조하세요. 로컬 tRoot, ATF (Arm Trusted Firmware), U-Boot 교체 패키지는 거부합니다. 패키지 U-Boot는 `fip.bin` 내부 U-Boot와 일치해야 합니다.
 
-`swu.description`과 `swu.script`는 업데이트 절차를 바꿀 수 있습니다. 먼저 `configs/images/files/`의 릴리스 기본값을 복사하세요. 버전/하드웨어 호환성 자리표시자, 해시, 필수 부팅/SBOM 항목을 유지합니다. 이 스크립트는 설치할 때 보드에서 실행되므로 복구 가능한 보드에서 변경 사항을 테스트하세요.
+`swu.description`과 `swu.script`는 업데이트 절차를 바꿀 수 있습니다. 먼저 `configs/images/files/`의 릴리스 기본값을 복사하세요. 버전/하드웨어 호환성 자리표시자, 해시, 필수 부팅/SBOM (software bill of materials) 항목을 유지합니다. 이 스크립트는 설치할 때 보드에서 실행되므로 복구 가능한 보드에서 변경 사항을 테스트하세요.
 
 `--dev` 빌드는 임시 서명 정보를 사용하며 일반 배포용 `--sign`과 함께 사용할 수 없습니다. 개발용 고객 CA/리프 키와 `--dev` 모드는 별개입니다.
 
 ## 커널 빌드
 
-`pib package`는 SiMa의 패키지 빌더인 sbp를 사용해 SiMa의 공개 커널 소스나 사용자의 커널 소스로 Modalix 커널을 빌드하고, 커널의 Debian 패키지를 `custom-debs/`에 넣습니다. palette 프로젝트에서는 palette 이미지에 포함되는 커널 모듈 패키지인 smifb와 lttng-modules도 해당 커널에 맞춰 다시 빌드합니다. PIB 이미지에는 이러한 빌드에 사용하는 ARM64 크로스 툴체인이 포함되어 있어, 이미지가 약 0.6 GB 더 커집니다.
+`pib package`는 내장 패키지 빌드 도구를 사용해 SiMa의 공개 커널 소스나 사용자의 커널 소스로 Modalix 커널을 빌드하고, 커널의 Debian 패키지를 `custom-debs/`에 넣습니다. palette 프로젝트에서는 palette 이미지에 포함되는 커널 모듈 패키지인 smifb와 lttng-modules도 해당 커널에 맞춰 다시 빌드합니다. PIB 이미지에는 이러한 빌드에 사용하는 ARM64 크로스 툴체인이 포함되어 있어, 이미지가 약 0.6 GB 더 커집니다.
 
 ```bash
 pib keys fit
@@ -187,7 +187,7 @@ pib build --sign
 
 릴리스 커널의 버전(6.18.3)과 `simaai_modalix_defconfig` 설정, 그리고 SiMa의 FIT 패키징을 유지하세요. 이미지는 릴리스의 커널 패키지 이름만 설치하므로 다른 버전은 제외됩니다. FIT 이미지(`boot/fitImage`)가 없는 커널 패키지는 서명되지 않은 일반 커널 이미지로 부팅되며, `pib package`가 이에 대해 경고합니다. 또한 커널의 SiMa 고유 헤더를 릴리스의 헤더와 비교하고, 서로 다르면 경고합니다. 카메라 ISP와 MLA 런타임 같은 SiMa의 사전 빌드된 소프트웨어는 릴리스의 헤더를 기준으로 빌드됩니다. 현재 `master` 브랜치에는 SiMa의 3.0 커널이 있습니다. 이 커널에는 FIT 패키징과 릴리스의 헤더가 있으므로 두 경고 모두 나타나지 않습니다.
 
-커널 빌드에는 약 30분이 걸리며 Docker 볼륨 `pib-package-<uid>`에 6-8 GB가 필요합니다. PIB 이미지에는 sbp와 sbp의 패키지 설정이 포함되어 있습니다. 다른 체크아웃(`pkgbuild/`와 `configs/packages/`)으로 빌드하려면 `PIB_PKGBUILD_SRC`를 지정하세요.
+커널 빌드에는 약 30분이 걸리며 Docker 볼륨 `pib-package-<uid>`에 6-8 GB가 필요합니다. PIB 이미지에는 패키지 빌드 도구와 패키지 설정이 포함되어 있습니다. 다른 체크아웃(`pkgbuild/`와 `configs/packages/`)으로 빌드하려면 `PIB_PKGBUILD_SRC`를 지정하세요.
 
 ## 서명
 
@@ -211,7 +211,13 @@ PKCS#11에는 `pib sign --pkcs11 'pkcs11:...' --cert keys/swu-signing.crt`를 �
 
 ## 보드 접근
 
-새 이미지를 플래시하기 전에 인증 정보나 허용된 SSH 키를 구성하세요. root와 sima 비밀번호 해시를 제공하려면 프로젝트 밖에 보호된 파일을 만들고 `PIB_CREDENTIALS`로 지정합니다.
+:::warning 개발 전용 접근
+
+아래의 비밀번호 및 SSH 접근 예제는 개발용입니다. 운영 이미지는 보드의 로컬 또는 원격 접근에 사용하는 공통 비밀번호나 공통 SSH 인증 공개 키를 포함해 배포하지 마세요. 운영 환경에서는 제품이 신뢰할 수 있는 서비스로 인증된 연결을 시작하고, 해당 서비스가 적용하는 접근 제어를 통해 장치를 관리하도록 설계하세요.
+
+:::
+
+새 이미지를 플래시하기 전에 인증 정보나 허용된 SSH (Secure Shell) 키를 구성하세요. root와 sima 비밀번호 해시를 제공하려면 프로젝트 밖에 보호된 파일을 만들고 `PIB_CREDENTIALS`로 지정합니다.
 
 ```bash
 mkdir -p ../secure
@@ -234,6 +240,10 @@ chmod 600 overlay/root/.ssh/authorized_keys
 ```
 
 `PIB_CREDENTIALS`로 root 암호를 설정해도 SSH root 암호 인증은 비활성화됩니다. 한 줄에 공개 키 하나를 허용합니다. 배포 후 승인된 키로 `ssh root@<board-address>`에 연결합니다. 기존 보드는 영구 오버레이에 SSH 설정을 유지할 수 있습니다.
+
+## netboot로 최초 플래시
+
+호환 SiMa 복구 파일 준비 및 PIB 디스크 이미지 플래시는 [보드 최초 플래시](palette-image-builder-flashing.md)를 참조하세요.
 
 ## SWU 설치
 

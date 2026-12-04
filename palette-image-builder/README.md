@@ -81,7 +81,8 @@ signed SWU's rootfs to prove all customizations and the CA reached the payload.
 It does not contact a board. Private signing material is removed on success or failure. On the ARM64 job,
 CI also builds the pinned `neat-minimal` example with system PyNeat and pip,
 verifies its runtime and SSH login, and publishes its signed SWU and matching
-public CA under `sdk/neat-minimal` on Vulcan. Qualification logs, SBOMs,
+public CA under `sdk/neat-minimal` on Vulcan. The `-t img` metadata variant
+downloads the compressed disk image for initial flashing, with its own checksum list. Qualification logs, SBOMs,
 checksums, and manifests are retained.
 
 ## Building the kernel: `pib package`
@@ -208,22 +209,44 @@ the kernel and smifb with that sbp, but no real kernel.
 
 ## CI and GHCR naming
 
-The SDK Docker workflow calls `.github/workflows/palette-image-builder.yml` for
-every source commit, in parallel with the SDK build. PIB builds natively on the
-Vulcan Ubuntu 24.04 `amd64` and `arm64` runner pools used by the SDK. Each
-architecture must pass the regression
-suite and full custom minimal-SWU smoke test before its image is pushed. Its build
-must also start `pib package --list` through the launcher; that runs the container
+The SDK Docker workflow builds PIB in parallel with the SDK. Native Vulcan
+Ubuntu 24.04 `amd64` and `arm64` jobs build the container and run its regression
+suite. Portable installer tests run on Linux, macOS and Windows. The publish job
+combines the tested architecture digests into a multi-platform image.
+
+Each container build must also start `pib package --list` through the launcher; that runs the container
 set-up (`sbp/setup.sh`) and must list the packages with the image's own sbp, from
 the pinned commit (`ci/check-sbp-start.py`). With that sbp, `pib package` then builds
 stand-ins for the kernel and smifb, recipes shaped like the real ones and sources that
 build in seconds (`ci/check-sbp-build.py`, `ci/sbp-fixture/`), and the check reads what
 reaches `custom-debs/`: the kernel packages' numbering, a module built against the
 stand-in kernel's headers from sbp's repo, a rebuild skipped when nothing changed,
-and a failed build. No real kernel is built. Pull
-requests from forks run the same qualification without logging in or publishing;
-same-repository PRs use their push-run results and skip duplicate builds. A merge job
-combines the tested immutable digests and promotes them only after both jobs pass.
+and a failed build. No real kernel is built.
+
+After PIB publication and installer verification, the SDK workflow calls
+`.github/workflows/pib-swu.yml` with the immutable container digest. A single
+GitHub-hosted ARM64 job builds and qualifies `neat-minimal`. It pulls the published
+container and verifies that its revision matches the source commit, then adds only
+the example's platform configuration. SWU generation does not rebuild the PIB
+engine. Signed payload, pinned versions, credentials, and SSH checks must pass
+before the Neat image package is published directly from that same ARM64 runner
+to Vulcan/S3 through the shared publisher action. Release files do not pass through
+GitHub artifact storage; only qualification logs and diagnostic metadata are
+retained there. CI does not build the generic
+`custom-image` SWU or run a full SWU build under x86-to-ARM emulation.
+
+SDK and PIB containers publish before sample SWU generation. The shared SDK
+`latest.tag` advances only after SDK publication, PIB installer verification, and
+sample SWU qualification and publication all succeed. A failed or canceled sample
+build leaves the previous pointer intact; the new containers remain available by
+their published references. For sample downloads, select the commit from a
+successful **Sample SWU images** job, as described in the
+[download guide](../docs/palette-image-builder.md#download-the-ci-sample-image).
+
+Pull requests from forks qualify the Neat minimal SWU in the local ARM container
+job, without logging in or publishing. Both architectures still build the PIB
+container and run its regression suite. Same-repository PRs use their push-run results
+and skip duplicate builds.
 
 Publication follows the main SDK scheme:
 
@@ -246,8 +269,8 @@ After GHCR promotion, the workflow publishes an installer and metadata through
 the existing Vulcan publisher with `artifact_folder: pib`. This creates
 `sdk/<ref>/<commit>/pib/metadata.json` without replacing the main SDK metadata or
 changing its root `latest.tag` itself. The SDK workflow advances that shared pointer
-only after PIB publication and install verification succeed, keeping the subfolder
-available at the selected SDK commit. The package references the qualified multi-platform
+only after PIB publication, install verification, and sample SWU qualification and
+publication succeed, keeping both subfolders available at the selected SDK commit. The package references the unit-tested multi-platform
 index by digest, so Docker selects the native image. Host installer tests run on
 Linux, macOS and Windows; post-publication jobs install the exact subfolder package
 on native Linux x86 and ARM and start `pib package --list` with the installed
@@ -278,3 +301,16 @@ Minimal-image smoke tests establish artifact generation and verification. Palett
 securepalette, physical flash/update/rollback, and fused-board secure boot require
 separate qualification. The templates retain those advanced workflows without
 claiming they passed this port's tests.
+
+The Neat Minimal SWU job restores kernel source and compiler results from S3 in
+the SDK artifact bucket's `<branch-key>/_pib-cache/v1/` area. Source keys
+include the pinned recipe; compiler keys also include the actual toolchain and
+package-builder inputs. Caches are disposable: misses or invalid archives trigger
+a clean build. Only source Git objects and ccache data are saved after successful
+qualification; signing keys, package build volumes, and signed images are excluded.
+PR events do not access this cache. Fresh signing and all qualification checks
+still run. Compiler cache size is capped at 2 GiB; each key overwrites its prior
+cache object, with normal branch-artifact cleanup and bucket version retention unchanged. This
+reuses existing S3/KMS access and incurs cache storage and S3 request charges.
+The job logs `PIB_PHASE` durations, `PIB_S3_CACHE` transfers and ccache hit statistics
+for cold/warm comparisons.

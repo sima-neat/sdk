@@ -4,7 +4,7 @@
 
 ## 安裝
 
-標準安裝命令是 `sima-cli neat install sdk/pib`。它會讀取所選 SDK 發佈項目的 `pib/` 中繼資料，取得已驗證的多平台映像，並安裝可攜式主機啟動器。Python 來自 sima-cli 環境，建置工具保留在容器內。預設使用 main，`sdk/pib@develop` 與 `sdk/pib@<release>` 可選取其他發佈項目。
+標準安裝命令是 `sima-cli neat install sdk/pib`。它會讀取所選 SDK (software development kit) 發佈項目的 `pib/` 中繼資料，取得已驗證的多平台映像，並安裝可攜式主機啟動器。Python 來自 sima-cli 環境，建置工具保留在容器內。預設使用 main，`sdk/pib@develop` 與 `sdk/pib@<release>` 可選取其他發佈項目。
 
 Windows 請使用 PowerShell，並將 Docker Desktop 設為 Linux 容器模式。安裝程式會建立 `pib.cmd` 並更新使用者 PATH。Linux/macOS 則安裝至 `~/.local/bin`，必要時更新殼層設定。各平台皆自動選取 amd64/arm64 映像。Linux Docker 主機須支援迴路裝置、device-mapper 與 binfmt_misc；桌面虛擬機也須提供這些功能。`pib doctor` 可執行檢查。完整映像建立已在原生 Linux x86/ARM 及 Apple Silicon/Colima 驗證。Windows 安裝測試不代表 Windows 完整映像建立已完成驗證。
 
@@ -22,7 +22,7 @@ pib doctor
 ```
 
 
-x86 映像已內附模擬器。特權 PIB 啟動時，只在缺少可用 ARM64 處理常式時向 Docker 主機 Linux 核心註冊。既有正常處理常式會保留；原生 ARM64 不需註冊。Docker 主機重啟後也會自動重新設定，不會在主機安裝套件。
+x86 映像已內附模擬器。特權 PIB (Palette Image Builder) 啟動時，只在缺少可用 ARM64 處理常式時向 Docker 主機 Linux 核心註冊。既有正常處理常式會保留；原生 ARM64 不需註冊。Docker 主機重啟後也會自動重新設定，不會在主機安裝套件。
 
 ## 環境變數
 
@@ -32,14 +32,14 @@ x86 映像已內附模擬器。特權 PIB 啟動時，只在缺少可用 ARM64 �
 |---|---|---|
 | `PIB_IMAGE` | 所有命令 | 以指定標籤或摘要覆寫已安裝的容器映像。 |
 | `PIB_CREDENTIALS` | `pib build` | 含有 `root:<hash>` 與 `sima:<hash>` 密碼雜湊的檔案。未設定時新映像鎖定兩個密碼；既有板卡可能透過持久覆蓋層保留認證資料。 |
-| `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | 外部簽署金鑰與憑證。金鑰也可為 `pkcs11:` URI。預設來自專案設定；憑證必須連結至映像信任的 CA。 |
+| `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | 外部簽署金鑰與憑證。金鑰也可為 `pkcs11:` URI。預設來自專案設定；憑證必須連結至映像信任的 CA (certificate authority)。 |
 | `PIB_CONFIGS` | `pib init` | 進階：使用外部映像設定目錄取代內附設定。 |
 | `PIB_PCSCD_DIR` | 簽署命令 | 覆寫 pcscd 通訊端目錄，預設 `/run/pcscd`。Linux 容器必須能存取通訊端。 |
 | `PIB_DEB_CACHE` | `pib build`, `pib shell` | 已驗證 Debian 下載檔的主機快取。每次建置都依已認證中繼資料檢查雜湊與大小。 |
 | `PIB_KERNEL_URL`, `PIB_KERNEL_REF` | `pib package` | 每次執行時要建置的核心儲存庫（不含認證資訊的 https URL）與分支或提交。`--kernel-url` 與 `--kernel-ref` 可針對單次執行覆寫這兩個變數。 |
 | `PIB_KERNEL_SRC` | `pib package` | 主機上存放您核心的 Git 儲存庫，可為簽出目錄或 bare 儲存庫；以唯讀方式掛載。適用於私人儲存庫，或尚未推送到任何地方的提交。 |
-| `PIB_PKGBUILD_SRC` | `pib package` | 包含 sbp（`pkgbuild/`）及其套件設定（`configs/packages/`）的簽出目錄，用來取代 PIB 映像內附的版本。只會以唯讀方式掛載這兩個目錄。 |
-| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | 平行編譯工作數；編譯器快取大小（預設 `5G`）；存放 sbp 工作目錄、套件庫與快取的 Docker 磁碟區（預設 `pib-package-<uid>`）。 |
+| `PIB_PKGBUILD_SRC` | `pib package` | 包含 套件建置工具（`pkgbuild/`）及套件設定（`configs/packages/`）的簽出目錄，用來取代 PIB 映像內附的版本。只會以唯讀方式掛載這兩個目錄。 |
+| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | 平行編譯工作數；編譯器快取大小（預設 `5G`）；存放 套件建置工作目錄、套件庫與快取的 Docker 磁碟區（預設 `pib-package-<uid>`）。 |
 
 ## 命令
 
@@ -61,7 +61,7 @@ pib build --sign
 | `pib init DIR --flavor minimal` | 建立專案；支援 minimal、palette |
 | `pib init DIR --example custom-image` | 複製完整範例規格與輸入 |
 | `pib shell` | 開啟已掛載目前專案的容器殼層 |
-| `pib keys init --cn NAME` | 產生 CA、SWU 終端憑證與 Debian 簽署身分 |
+| `pib keys init --cn NAME` | 產生 CA、SWU (software update package) 終端憑證與 Debian 簽署身分 |
 | `pib keys renew --cn NAME` | 使用同一 CA 更新終端憑證 |
 | `pib keys fit` | 產生金鑰組，用於簽署 `pib package` 建置的核心 FIT 映像 |
 | `pib package -p linux` | 建置核心及 palette 的核心模組套件，輸出至 `custom-debs/` |
@@ -158,15 +158,15 @@ systemctl --root="$1" enable my-app.service
 
 自訂 Debian 套件需要可由 `image.yaml` 的 `debs.key` 接受的分離式簽章。`pib sign-debs` 使用產生的 Debian 簽署金鑰。若使用既有 GPG 身分，將公開金鑰匯出到 `keys/debs-signing.asc`，於外部簽署套件，並在建置前執行 `pib verify-debs`。
 
-核心套件另有規則：保留 `configs/images/image-params.yaml` 中的版本核心套件名稱。PIB 會自動選取，且只能安裝一個核心。`pib package` 會從 SiMa 的核心原始碼或您自己的原始碼建置這類套件，請參閱[建置核心](#building-the-kernel)。本機替換的 tRoot、ATF、U-Boot 套件會被拒絕。套件的 U-Boot 必須與 `fip.bin` 中的內容相符。
+核心套件另有規則：保留 `configs/images/image-params.yaml` 中的版本核心套件名稱。PIB 會自動選取，且只能安裝一個核心。`pib package` 會從 SiMa 的核心原始碼或您自己的原始碼建置這類套件，請參閱[建置核心](#building-the-kernel)。本機替換的 tRoot、ATF (Arm Trusted Firmware)、U-Boot 套件會被拒絕。套件的 U-Boot 必須與 `fip.bin` 中的內容相符。
 
-自訂 `swu.description` 與 `swu.script` 可取代更新指示。請先複製 `configs/images/files/` 的版本預設值，保留版本／硬體相容性預留位置、雜湊與必要開機／SBOM 成員。這些指令碼在安裝時於開發板執行，請在可復原的板子測試變更。
+自訂 `swu.description` 與 `swu.script` 可取代更新指示。請先複製 `configs/images/files/` 的版本預設值，保留版本／硬體相容性預留位置、雜湊與必要開機／SBOM (software bill of materials) 成員。這些指令碼在安裝時於開發板執行，請在可復原的板子測試變更。
 
 `--dev` 建置使用臨時身分，不能與一般交付用的 `--sign` 合用。開發產生的客戶 CA／終端金鑰與 `--dev` 模式是不同概念。
 
 ## 建置核心
 
-`pib package` 使用 SiMa 的套件建置器 sbp，從 SiMa 公開的核心原始碼或您自己的原始碼建置 Modalix 核心，並將核心的 Debian 套件放入 `custom-debs/`。對於 palette 專案，它也會針對該核心重新建置 palette 映像所含的核心模組套件 smifb 與 lttng-modules。PIB 映像內含這些建置所用的 ARM64 交叉工具鏈，使映像大小增加約 0.6 GB。
+`pib package` 使用 內附的套件建置工具，從 SiMa 公開的核心原始碼或您自己的原始碼建置 Modalix 核心，並將核心的 Debian 套件放入 `custom-debs/`。對於 palette 專案，它也會針對該核心重新建置 palette 映像所含的核心模組套件 smifb 與 lttng-modules。PIB 映像內含這些建置所用的 ARM64 交叉工具鏈，使映像大小增加約 0.6 GB。
 
 ```bash
 pib keys fit
@@ -188,7 +188,7 @@ pib build --sign
 
 請保留平台版本的核心版本（6.18.3）、其 `simaai_modalix_defconfig` 設定，以及 SiMa 的 FIT 封裝。映像只會安裝平台版本的核心套件名稱，因此其他版本的核心不會納入。不含 FIT（`boot/fitImage`）的核心套件會以未簽署的一般核心映像開機，`pib package` 會對此發出警告。它也會將核心的 SiMa 專用標頭檔與平台版本的標頭檔比較，並在兩者不同時發出警告；SiMa 預先建置的軟體（例如相機 ISP 與 MLA 執行階段）皆依據平台版本的標頭檔建置。`master` 分支目前存放 SiMa 的 3.0 核心，具備 FIT 封裝與平台版本的標頭檔，因此這兩項警告都不會出現。
 
-核心建置約需半小時，並在 Docker 磁碟區 `pib-package-<uid>` 中佔用 6-8 GB。PIB 映像已內含 sbp 及其套件設定；若要使用其他簽出目錄（`pkgbuild/` 與 `configs/packages/`）建置，請設定 `PIB_PKGBUILD_SRC`。
+核心建置約需半小時，並在 Docker 磁碟區 `pib-package-<uid>` 中佔用 6-8 GB。PIB 映像已內含 套件建置工具及套件設定；若要使用其他簽出目錄（`pkgbuild/` 與 `configs/packages/`）建置，請設定 `PIB_PKGBUILD_SRC`。
 
 ## 簽署
 
@@ -212,7 +212,13 @@ PKCS#11 使用 `pib sign --pkcs11 'pkcs11:...' --cert keys/swu-signing.crt`。Do
 
 ## 開發板存取
 
-全新寫入前，先設定認證資訊或授權 SSH 金鑰。若要提供 root 與 sima 密碼雜湊，在專案外建立受保護檔案並透過 `PIB_CREDENTIALS` 指定：
+:::warning 僅供開發使用的存取方式
+
+下方的密碼與 SSH 存取範例僅供開發使用。正式產品映像不應包含供開發板本機或遠端存取使用的共用密碼或共用 SSH 授權公開金鑰。正式產品應設計為由產品主動向受信任的服務建立經過身分驗證的連線，再透過這些服務實施的存取控制來管理裝置。
+
+:::
+
+全新寫入前，先設定認證資訊或授權 SSH (Secure Shell) 金鑰。若要提供 root 與 sima 密碼雜湊，在專案外建立受保護檔案並透過 `PIB_CREDENTIALS` 指定：
 
 ```bash
 mkdir -p ../secure
@@ -235,6 +241,10 @@ chmod 600 overlay/root/.ssh/authorized_keys
 ```
 
 即使 `PIB_CREDENTIALS` 設定了 root 密碼，SSH 的 root 密碼驗證仍停用。每行授權一把公開金鑰。部署後可使用核准的金鑰連線至 `ssh root@<board-address>`。既有板卡可能透過持久覆蓋層保留 SSH 設定。
+
+## 透過 netboot 初次燒錄
+
+相容 SiMa 復原檔案的準備與 PIB 磁碟映像檔燒錄方式，請參閱[開發板初次燒錄](palette-image-builder-flashing.md)。
 
 ## 安裝 SWU
 

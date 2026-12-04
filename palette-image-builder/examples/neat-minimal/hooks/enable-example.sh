@@ -1,6 +1,13 @@
 #!/bin/sh
 set -eu
 root=$1
+# The installed kernel defines the release; do not duplicate its version here.
+set -- "$root"/boot/config-*
+if [ "$#" -ne 1 ] || [ ! -f "$1" ] || ! grep -qx 'CONFIG_WIREGUARD=m' "$1"; then
+    echo 'Neat Minimal requires its custom CONFIG_WIREGUARD=m kernel; follow prepare-kernel.py and pib package.' >&2
+    exit 1
+fi
+test -s "$root/usr/share/pib-example/kernel-source.json"
 # Explicit development-image login: sima/edgeai; root stays password-locked.
 printf '%s\n' 'sima:$6$pibNeatExample$fKrd7/roa4S6ToXQDhXa8yQRU1fHdaTTzoOyhhFkMsGSWThCV.rWVW1R71vlF5D6UwVygqvispE3MNYdGiDYZ0' | chroot "$root" chpasswd -e
 chroot "$root" usermod --password '!' root
@@ -26,6 +33,12 @@ print("System PyNeat", m.version("pyneat"))
 '
 chroot "$root" python3 -m pip --version
 chroot "$root" simaai-sentinel --version
+# Validate binaries/config without starting daemons in the build container.
+chroot "$root" docker --version
+chroot "$root" dockerd --validate --config-file=/etc/docker/daemon.json
+chroot "$root" containerd --version
+chroot "$root" runc --version
+systemctl --root="$root" enable docker.service containerd.service
 # Distinguish platform compatibility from the four-part SWU/image version.
 platform=$(chroot "$root" /opt/pib-example/venv/bin/python -c 'import json; print(json.load(open("/usr/share/pib-example/versions.json"))["platform"])')
 sed -i "s/^DISTRO_VERSION = .*/DISTRO_VERSION = $platform/" "$root/etc/buildinfo"

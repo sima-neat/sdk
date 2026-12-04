@@ -12,6 +12,15 @@ import urllib.request
 import zipfile
 
 ws = Path.cwd()
+# Neat Minimal includes a custom kernel; do not quietly assemble the stock kernel.
+kernel_debs = list((ws / 'custom-debs').glob('linux-image-*.deb'))
+record = ws / 'overlay/usr/share/pib-example/kernel-source.json'
+if len(kernel_debs) != 1 or not record.is_file():
+    raise SystemExit('Build the pinned kernel first: python3 prepare-kernel.py ../kernel.git; '
+                     'set PIB_KERNEL_SRC, then run pib keys fit and pib package -p linux')
+maintainer = subprocess.check_output(['dpkg-deb', '-f', str(kernel_debs[0]), 'Maintainer'], text=True)
+if not maintainer.startswith('PIB local build'):
+    raise SystemExit('Neat Minimal requires the custom kernel built by pib package')
 lock = json.loads((ws / 'versions.json').read_text())
 if Path('/etc/pib-release').read_text().strip() != lock['platform']:
     raise SystemExit('Use the example Dockerfile: Neat requires Platform ' + lock['platform'])
@@ -95,4 +104,4 @@ for key, value in [('rootfs_minimal', '3G'), ('size_a_minimal', '4G'), ('size_ab
     if count != 1:
         raise SystemExit('Missing/duplicate image parameter: ' + key)
 params.write_text(text)
-print('Prepared pinned Neat, sima-cli, Sentinel, and example packages. Run pib sign-debs next.')
+print('Prepared Neat Minimal with its custom WireGuard kernel. Run pib sign-debs next.')

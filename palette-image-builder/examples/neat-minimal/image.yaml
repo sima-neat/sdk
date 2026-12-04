@@ -1,10 +1,10 @@
 # Minimal eLxr plus pinned Neat runtime/Python, sima-cli, and Sentinel.
-# Artifact identities and SHA-256 checksums are in versions.json.
+# Runtime artifacts are pinned in versions.json; the custom WireGuard kernel is in kernel.json.
 base: minimal
 target: modalix
 slots: ab
 release: 3.0.1
-version: 3.0.1.6
+version: 3.0.1.8
 vendor: PIB Neat Example
 packages:
   add:
@@ -18,6 +18,9 @@ packages:
     - neat-codecs=0.6.2
     - sima-lmm-core=0.6.2
     - python3-pyneat=0.6.2
+    - wireguard-tools
+    - docker.io
+    - docker-cli
     - python3-pip
     - sima-cli=2.1.23
     - simaai-sentinel=0.2.0+45ae251879d6

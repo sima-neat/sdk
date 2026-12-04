@@ -57,6 +57,16 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(client.url, 'https://artifacts.example.invalid/sdk/main/latest.tag')
         self.assertEqual(result.metadata_url, 'https://artifacts.example.invalid/sdk/main/0123456789ab/pib/metadata.json')
 
+    def test_neat_minimal_img_type_selects_separate_metadata(self):
+        from sima_cli.vulcan.artifacts import resolve_install_metadata_url
+        target = 'sdk/neat-minimal@develop:' + 'a' * 40
+        for variant, filename in ((None, 'metadata.json'), ('img', 'metadata-img.json')):
+            with self.subTest(variant=variant):
+                result = resolve_install_metadata_url(environment='production', target=target,
+                    base_url='https://artifacts.example.invalid', package_type=variant)
+                self.assertEqual(result.metadata_url,
+                    'https://artifacts.example.invalid/sdk/develop/' + 'a' * 40 + '/neat-minimal/' + filename)
+
     def test_installer_uses_downloaded_image_and_creates_native_launcher(self):
         source = (ROOT / 'host/pib').read_text()
         for windows in (False, True):

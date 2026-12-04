@@ -70,3 +70,32 @@ not agent sign-in or browser extension activation.
 Additional SDK smoke suites should be added as sibling directories and invoked
 from `run-in-container.sh` when they run inside the container, or from
 `run-smoke-tests.sh` when they need host/container boundary coverage.
+
+
+## Offline publication recovery
+
+`retry-offline-publish.yml` listens for failed offline-bundle runs after it is
+merged to the default branch. It retries only the publisher job (and its dependent
+latest-pointer update), reusing both retained architecture artifacts. Recognized
+transient S3 upload errors include `InvalidPart`, `RequestTimeout`, `InternalError`,
+`SlowDown`, and `ServiceUnavailable`. The original execution and automatic retries
+are capped at three total run attempts; manual attempts count toward that cap.
+Build, permission, checksum, and artifact-cleanup failures are not retried.
+
+Automatic recovery checks out reviewed default-branch code. It checks the source
+workflow/repository, current attempt, and artifact availability before requesting a
+retry. Recovery events for the same run are serialized; stale events are ignored.
+The original failed attempt remains in GitHub's history.
+
+After the workflow is registered, inspect a run without rerunning it:
+
+```bash
+gh workflow run retry-offline-publish.yml --repo sima-neat/sdk \
+  --ref <branch> -f run_id=<offline-run-id> -F dry_run=true
+```
+
+Run the local recovery tests with:
+
+```bash
+node --test tests/sdk/test-retry-offline-publish.cjs
+```
