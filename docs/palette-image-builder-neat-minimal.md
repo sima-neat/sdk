@@ -61,7 +61,7 @@ a separate hardware validation step.
 
 ## Production deployment and SSH
 
-The published example is a **development image**, with the shared `sima / edgeai` console/SSH login and a shared `root / root` console login. Direct root SSH login is disabled. Existing writable-overlay settings can override these defaults. These development credentials and SSH settings are not a production security profile.
+The published example is a **development image**, with the shared `sima / edgeai` console/SSH login and a shared `root / root` console/SSH login. Root SSH also accepts authorized keys so Kerrigan can enroll and manage the board. Existing writable-overlay settings can override these defaults. These development credentials and SSH settings are not a production security profile.
 
 For production appliances, prefer device-initiated, authenticated update retrieval and local signature verification. Disable SSH services and socket activation in the production image when remote shell access is not required, remove the example SSH policy and both shared passwords, and retain an authorized commissioning/recovery path. If remote administration is required, define and harden that access explicitly.
 

@@ -154,7 +154,8 @@ features; it does not replace a board boot and container networking test.
 ## Production deployment
 
 The example uses development signing keys, the `sima / edgeai` console/SSH
-login, and the `root / root` console login. Direct root SSH login is disabled. Existing writable-overlay
+login, and the `root / root` console/SSH login. Root SSH also accepts authorized
+keys so Kerrigan can enroll and manage the board. Existing writable-overlay
 settings can override those defaults. This is not a production security profile.
 For production appliances, disable SSH services and socket activation when remote
 shell access is not required, remove both example passwords and the SSH policy, and

@@ -156,25 +156,46 @@ print('PASS: sima password is edgeai; root password is root')
             os.mknod(node, stat.S_IFCHR | 0o666, os.makedev(1, minor))
             node.chmod(0o666)
     run('ssh-keygen', '-A')
-    effective = run('/usr/sbin/sshd', '-T', '-C', 'user=sima,host=localhost,addr=127.0.0.1')
-    for setting in ['passwordauthentication yes', 'usepam yes', 'permitrootlogin no', 'permitemptypasswords no']:
-        assert setting in effective.splitlines(), setting
+    for user in ('sima', 'root'):
+        effective = run('/usr/sbin/sshd', '-T', '-C', f'user={user},host=localhost,addr=127.0.0.1')
+        for setting in ['passwordauthentication yes', 'usepam yes', 'permitrootlogin yes', 'permitemptypasswords no']:
+            assert setting in effective.splitlines(), (user, setting)
     with (root / 'sshd.log').open('w+') as sshlog:
         server = subprocess.Popen(['chroot', str(target), '/usr/sbin/sshd', '-D', '-e',
                                    '-p', '2222', '-o', 'ListenAddress=127.0.0.1'],
                                   stdout=sshlog, stderr=sshlog)
         try:
             time.sleep(0.5)
-            client_check = '''
+            client_check = r'''
 import paramiko
-client=paramiko.SSHClient()
-client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-client.connect('127.0.0.1', port=2222, username='sima', password='edgeai', look_for_keys=False, allow_agent=False, timeout=10, auth_timeout=10)
-_,out,err=client.exec_command('id -un')
-assert out.read().decode().strip() == 'sima', err.read().decode()
-assert out.channel.recv_exit_status() == 0
-client.close()
-print('PASS: real SSH password login and shell command as sima/edgeai')
+from pathlib import Path
+
+def check_login(user, **auth):
+    client=paramiko.SSHClient()
+    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        client.connect('127.0.0.1', port=2222, username=user, look_for_keys=False, allow_agent=False, timeout=10, auth_timeout=10, **auth)
+        _,out,err=client.exec_command('id -un')
+        assert out.read().decode().strip() == user, err.read().decode()
+        assert out.channel.recv_exit_status() == 0
+    finally:
+        client.close()
+
+for user, password in [('sima', 'edgeai'), ('root', 'root')]:
+    check_login(user, password=password)
+    print(f'PASS: real SSH password login and shell command as {user}')
+
+# A temporary key exercises the access path Kerrigan enrolls. This rootfs is
+# discarded after inspection; no management or host keys enter the artifact.
+key=paramiko.RSAKey.generate(2048)
+ssh=Path('/root/.ssh')
+ssh.mkdir(mode=0o700, exist_ok=True)
+ssh.chmod(0o700)
+authorized=ssh / 'authorized_keys'
+authorized.write_text(f'{key.get_name()} {key.get_base64()} pib-inspection\n')
+authorized.chmod(0o600)
+check_login('root', pkey=key)
+print('PASS: real root SSH public-key login for Kerrigan management')
 '''
             print(run('/opt/pib-example/venv/bin/python', '-c', client_check).strip())
         except BaseException:
