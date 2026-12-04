@@ -345,6 +345,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Wait for Docker before installing the published package
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          sudo systemctl start docker
+          for attempt in {1..12}; do
+            if timeout 5s docker info; then
+              exit 0
+            fi
+            echo "Docker is not ready yet (${attempt}/12)."
+            sleep 5
+          done
+          sudo systemctl status docker --no-pager || true
+          sudo journalctl -u docker --no-pager -n 80 || true
+          exit 1
       - name: Install the published subfolder package using sima-cli
         run: |
           set -euo pipefail
