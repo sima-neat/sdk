@@ -129,18 +129,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'symlink' in ssh_unit and 'ssh.service' in ssh_unit, ssh_unit
     # Check credentials without printing the stored password hashes.
     shadow = {line.split(':', 1)[0]: line.split(':')[1] for line in read('/etc/shadow').splitlines()}
-    assert shadow['root'].startswith(('!', '*')), 'root must remain locked'
+    assert shadow['root'] and not shadow['root'].startswith(('!', '*')), 'root must have a usable password'
     assert shadow['sima'] and not shadow['sima'].startswith(('!', '*')), 'sima must have a usable password'
     assert 'sima' in next(line for line in read('/etc/group').splitlines() if line.startswith('sudo:')).split(':')[3].split(',')
     password_check = '''
 import ctypes
 from pathlib import Path
-stored=next(s.split(':')[1] for s in Path('/etc/shadow').read_text().splitlines() if s.startswith('sima:'))
+stored={s.split(':', 1)[0]: s.split(':')[1] for s in Path('/etc/shadow').read_text().splitlines()}
 lib=ctypes.CDLL('libcrypt.so.1')
 lib.crypt.argtypes=[ctypes.c_char_p, ctypes.c_char_p]
 lib.crypt.restype=ctypes.c_char_p
-assert lib.crypt(b'edgeai', stored.encode()).decode() == stored
-print('PASS: sima password is edgeai; root remains locked')
+for user, password in [('sima', b'edgeai'), ('root', b'root')]:
+    assert lib.crypt(password, stored[user].encode()).decode() == stored[user], user
+print('PASS: sima password is edgeai; root password is root')
 '''
     print(run('python3', '-c', password_check).strip())
     # Host keys are generated only in this temporary inspection root, never added

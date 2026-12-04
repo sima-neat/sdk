@@ -8,9 +8,9 @@ if [ "$#" -ne 1 ] || [ ! -f "$1" ] || ! grep -qx 'CONFIG_WIREGUARD=m' "$1"; then
     exit 1
 fi
 test -s "$root/usr/share/pib-example/kernel-source.json"
-# Explicit development-image login: sima/edgeai; root stays password-locked.
+# Explicit development-image logins: sima/edgeai and root/root (console only).
 printf '%s\n' 'sima:$6$pibNeatExample$fKrd7/roa4S6ToXQDhXa8yQRU1fHdaTTzoOyhhFkMsGSWThCV.rWVW1R71vlF5D6UwVygqvispE3MNYdGiDYZ0' | chroot "$root" chpasswd -e
-chroot "$root" usermod --password '!' root
+printf '%s\n' 'root:$6$pibNeatRootDev$9wzRiurj9rrMSGiLC8uix7ywUFIZt0bj9WfTcOtb63/m817YAZesOJN.aoUM5FQzT5VLMb8duydhD0i9k9ZtX1' | chroot "$root" chpasswd -e
 systemctl --root="$root" enable ssh.service
 # Execute in the target so venv launchers contain their final device paths.
 chroot "$root" python3 -m venv /opt/pib-example/venv

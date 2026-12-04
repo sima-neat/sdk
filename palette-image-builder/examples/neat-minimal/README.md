@@ -153,11 +153,11 @@ features; it does not replace a board boot and container networking test.
 
 ## Production deployment
 
-The example uses development signing keys and the `sima / edgeai` console/SSH
-login; root is password-locked and root SSH is disabled. Existing writable-overlay
+The example uses development signing keys, the `sima / edgeai` console/SSH
+login, and the `root / root` console login. Direct root SSH login is disabled. Existing writable-overlay
 settings can override those defaults. This is not a production security profile.
 For production appliances, disable SSH services and socket activation when remote
-shell access is not required, remove the example password and SSH policy, and
+shell access is not required, remove both example passwords and the SSH policy, and
 retain an authorized recovery path. Provision the production update CA
 independently before deployment. A new CA distributed beside each CI sample is a
 development convenience, not an independent production trust root.
