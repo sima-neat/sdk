@@ -77,7 +77,7 @@ jobs:
           # Fail before compiling a kernel if image/package platform selection
           # did not run while deriving the example container.
           docker run --rm --network none --entrypoint python3 "$image" -c \
-            'import json; from pathlib import Path; expected=json.loads(Path("/usr/share/pib/examples/neat-minimal/versions.json").read_text())["platform"]; assert Path("/etc/pib-release").read_text().strip() == expected; assert json.loads(Path("/usr/share/pib/sbp/sources.json").read_text())["release"] == expected'
+            'import json; from pathlib import Path; expected=json.loads(Path("/usr/share/pib/examples/neat-minimal/versions.json").read_text())["platform"]; assert Path("/etc/pib-release").read_text().strip() == expected'
           echo "PIB_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Configure S3 build-cache credentials
         uses: aws-actions/configure-aws-credentials@v6
@@ -94,7 +94,7 @@ jobs:
           cache="$RUNNER_TEMP/pib-kernel-cache"
           mkdir -p "$cache"
           docker run --rm --entrypoint bash "$PIB_IMAGE" -ceu 'gcc --version; ccache --version; dpkg-query -W gcc gcc-14 binutils libc6-dev' > "$cache/identity"
-          cat palette-image-builder/UPSTREAM palette-image-builder/sbp/sources.json palette-image-builder/deps/artifacts.json palette-image-builder/sbp/setup.sh palette-image-builder/pib/pib/sbp.py >> "$cache/identity"
+          cat palette-image-builder/UPSTREAM palette-image-builder/deps/artifacts.json palette-image-builder/sbp/setup.sh palette-image-builder/pib/pib/sbp.py >> "$cache/identity"
           # the image's own sbp and package configs (elxr/)
           find palette-image-builder/elxr/pkgbuild palette-image-builder/elxr/configs/packages -type f | sort | xargs sha256sum >> "$cache/identity"
           echo "PIB_S3_CACHE=$cache" >> "$GITHUB_ENV"

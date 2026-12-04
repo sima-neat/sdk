@@ -1,7 +1,6 @@
 ---
 # CI's real-sbp build of pib package (ci/check-sbp-build.py) never builds lttng-modules (its
-# workspace is minimal), but pib package pins this config on every run (sbp/sources.json) and
-# sbp loads every config packages-frequent.yaml lists.
+# workspace is minimal), but sbp loads every config packages-frequent.yaml lists.
 name: "lttng-modules stand-in for ${platform}, never built"
 module: simaai.makefile
 options:

@@ -32,7 +32,7 @@ command runs in the PIB image, which provides everything that
 and package configs of the commit of this repository that the SDK pins; `PIB_PKGBUILD_SRC` names
 a checkout of this repository to use instead (needed while the pinned commit carries none).
 `pib package` builds the module packages from pinned sources and the kernel from the tip of the
-branch in its `sbp/sources.json` (`master` of SiMa.ai's simaai-linux) or the kernel you name,
+branch in `configs/packages/kernel/linux.yaml` (`master` of SiMa.ai's simaai-linux) or the kernel you name,
 signs the kernel's FIT with the workspace's key (`pib keys fit`) when the source makes one, as
 today's `master` (SiMa.ai's 3.0) does, and puts the packages in the workspace's `custom-debs/`
 for `pib sign-debs` and `pib build`.
