@@ -1,0 +1,21 @@
+---
+# CI's real-sbp build of pib package (ci/check-sbp-build.py): smifb's recipe shape
+# (simaai.makedeb, debian/ laid over the source) around a stand-in source
+# (ci/sbp-fixture/src/smifb), served through PIB_GIT_MIRRORS as SiMa.ai's private repositories
+# are. Like smifb it is built against the kernel headers in sbp's repo, their only apt source
+# while pib package runs.
+name: "smifb stand-in for ${platform}"
+module: simaai.makedeb
+options:
+  name: smifb-${platform}
+  codename: ${include:simaai-palette/codename}
+  url: https://bitbucket.org/sima-ai/pib-fixture-smifb.git
+  branch: master
+  bdeps:
+  - linux-headers-6.18.3-${platform}:arm64
+  env_extra:
+  - KERNELDIR=$T/usr/src/linux-headers-6.18.3-${platform}
+  fetch_append:
+  - rsync -a smifb/debian $S/
+  debfiles:
+  - smifb-${platform}

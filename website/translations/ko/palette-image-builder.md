@@ -1,6 +1,6 @@
 # 맞춤형 이미지 워크플로
 
-Palette SDK와 함께 사용하는 Palette Image Builder(PIB)로 소프트웨어와 시스템 설정을 맞춤형 Modalix eLxr 이미지로 만듭니다. 이 페이지는 전체 과정을 설명합니다. 패키지, 서비스, 오버레이를 직접 구성하는 절차는 [예제 이미지](palette-image-builder-example.md)를 참조하세요.
+Palette SDK (software development kit)와 함께 사용하는 Palette Image Builder(PIB)로 소프트웨어와 시스템 설정을 맞춤형 Modalix eLxr 이미지로 만듭니다. 이 페이지는 전체 과정을 설명합니다. 패키지, 서비스, 오버레이를 직접 구성하는 절차는 [예제 이미지](palette-image-builder-example.md)를 참조하세요.
 
 ## PIB 설치
 
@@ -34,7 +34,7 @@ cd my-image
 | `overlay/` | 루트 파일 시스템에 복사할 설정 및 파일 |
 | `hooks/` | 서비스 활성화 등 패키지 설치 후 변경 |
 
-Palette SDK로 애플리케이션을 빌드하고 모델을 컴파일한 다음 대상에 필요한 파일을 패키징하세요. PIB는 패키지를 조합하며 애플리케이션 소스를 컴파일하지 않습니다. 구성 요소의 역할은 [Palette SDK 시스템 스택](sdk-architecture.md)을 참조하세요.
+Palette SDK로 애플리케이션을 빌드하고 모델을 컴파일한 다음 대상에 필요한 파일을 패키징하세요. PIB는 패키지를 조합하며 애플리케이션 소스를 컴파일하지 않습니다. 구성 요소의 역할은 [Palette SDK 시스템 스택](sdk-architecture.md)을 참조하세요. 커널은 예외입니다. `pib package`가 SiMa의 공개 소스나 사용자의 소스로 커널을 빌드해 `custom-debs/`에 커널 패키지로 만듭니다. [커널 빌드](palette-image-builder-kernel.md)를 참조하세요.
 
 `image.yaml`에는 `.deb` 파일명 대신 Debian 패키지 이름을 나열합니다. 파일은 오버레이에, 설치 후 변경은 훅에 지정하세요. 패키지, 커널, 훅 규칙은 [사용자 지정 참조](palette-image-builder-reference.md#customization)에 있습니다.
 
@@ -47,11 +47,17 @@ pib keys init --cn 'My Company Development'
 ```
 
 
-설정 후 CA 개인 키를 오프라인으로 보관하세요. 기존 보드를 업데이트할 때 동일한 CA를 유지하고, 출하 이미지에는 조직의 프로덕션 서명 절차를 사용합니다. 외부 키, 인증서 갱신, 빌드와 서명 분리는 [서명 참조](palette-image-builder-reference.md#signing)를 확인하세요.
+설정 후 CA (certificate authority) 개인 키를 오프라인으로 보관하세요. 기존 보드를 업데이트할 때 동일한 CA를 유지하고, 출하 이미지에는 조직의 프로덕션 서명 절차를 사용합니다. 외부 키, 인증서 갱신, 빌드와 서명 분리는 [서명 참조](palette-image-builder-reference.md#signing)를 확인하세요.
 
 ## 4. 보드 로그인 설정
 
-**UART/콘솔 암호 로그인에는 빌드 전에 `PIB_CREDENTIALS`를 설정해야 합니다.** 서명 키 생성은 로그인 암호를 설정하지 않습니다. 파일이 없으면 새 이미지의 `root`와 `sima` 암호가 잠기므로 SSH 키 접속이 작동하더라도 콘솔 암호 로그인은 실패합니다.
+:::warning 개발 전용 접근
+
+아래의 비밀번호 및 SSH 접근 예제는 개발용입니다. 운영 이미지는 보드의 로컬 또는 원격 접근에 사용하는 공통 비밀번호나 공통 SSH 인증 공개 키를 포함해 배포하지 마세요. 운영 환경에서는 제품이 신뢰할 수 있는 서비스로 인증된 연결을 시작하고, 해당 서비스가 적용하는 접근 제어를 통해 장치를 관리하도록 설계하세요.
+
+:::
+
+**UART (universal asynchronous receiver/transmitter)/콘솔 암호 로그인에는 빌드 전에 `PIB_CREDENTIALS`를 설정해야 합니다.** 서명 키 생성은 로그인 암호를 설정하지 않습니다. 파일이 없으면 새 이미지의 `root`와 `sima` 암호가 잠기므로 SSH (Secure Shell) 키 접속이 작동하더라도 콘솔 암호 로그인은 실패합니다.
 
 프로젝트 폴더에서 호스트 OpenSSL로 암호 해시가 담긴 보호된 파일을 만듭니다. `root`, `sima` 순서로 암호를 입력하고 확인합니다.
 
@@ -80,14 +86,14 @@ pib verify
 ```
 
 
-빌드는 새 루트 파일 시스템을 만들고 프로젝트 입력을 적용하며 배포 아티팩트를 생성한 뒤 SWU를 서명하고 검증합니다. 결과와 패키지 매니페스트, SBOM, 체크섬은 `out/`에 저장됩니다.
+빌드는 새 루트 파일 시스템을 만들고 프로젝트 입력을 적용하며 배포 아티팩트를 생성한 뒤 SWU (software update package)를 서명하고 검증합니다. 결과와 패키지 매니페스트, SBOM (software bill of materials), 체크섬은 `out/`에 저장됩니다.
 
 ## 6. 배포 및 유지 관리
 
 | 아티팩트 | 배포 목적 |
 |---|---|
 | 서명된 `.swu` | 실행 중인 보드 업데이트 |
-| `.img.gz` | 초기 디스크 프로비저닝 또는 복구 |
+| [`.img.gz`](palette-image-builder-flashing.md) | 초기 디스크 프로비저닝 또는 복구 |
 
 배포 전에 보드 접근과 CA 신뢰를 설정하세요. [보드 접근](palette-image-builder-reference.md#board-access) 및 [SWU 설치](palette-image-builder-reference.md#installing-an-swu) 절차를 따르세요. 빌드 성공만으로 보드가 변경되거나 검증되지는 않습니다.
 
@@ -99,3 +105,7 @@ pib verify
 
 - [예제 이미지](palette-image-builder-example.md): 포함된 애플리케이션 패키지, 설정, 서비스를 단계별로 빌드합니다.
 - [Palette Image Builder 참조](palette-image-builder-reference.md): 명령, 사용자 지정 규칙, 서명, 문제 해결, 보드 작업.
+
+## CI 샘플 이미지 다운로드
+
+사용 가능한 Neat 개발 이미지 다운로드, 검증 및 **DevKit 내 업데이트**는 [Neat Minimal](palette-image-builder-neat-minimal.md)을 참고하세요. 개발용 로그인과 프로덕션 SSH 비활성화 및 업데이트 신뢰 설정도 설명합니다.

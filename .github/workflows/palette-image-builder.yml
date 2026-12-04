@@ -4,6 +4,10 @@ on:
   # The SDK workflow calls this for every source commit so sdk/pib is present
   # at the same commit selected by the SDK's shared latest.tag pointer.
   workflow_call:
+    outputs:
+      image_resource:
+        description: Immutable unit-tested multi-platform PIB container reference.
+        value: ${{ jobs.publish.outputs.image_resource }}
   workflow_dispatch:
 
 permissions:
@@ -18,10 +22,12 @@ jobs:
     # Same-repository PRs use the push run; only forks need a separate PR build.
     # A distinct fork check name prevents skipped PR jobs masking push failures.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    name: ${{ github.event_name == 'pull_request' && 'Qualify fork' || 'Qualify' }} ${{ matrix.arch }}
+    name: ${{ github.event_name == 'pull_request' && 'Build and test fork' || 'Build and test' }} ${{ matrix.arch }}
     environment: ${{ vars.VULCAN_ENV || 'production' }}
     runs-on: [self-hosted, linux, "${{ matrix.runner_arch }}", "vulcan-${{ vars.VULCAN_ENV || 'production' }}", ubuntu, default]
-    timeout-minutes: 45
+    timeout-minutes: 120  # fork qualification also builds the custom kernel
+    env:
+      PIB_SMOKE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
     permissions:
       contents: read
       packages: write
@@ -80,75 +86,71 @@ jobs:
             -v "$PWD/palette-image-builder:/source" -w /source \
             palette-image-builder:ci -lc \
             'tests/run-unit-tests.sh'
-      # Missing-handler registration is covered by test_emulation.py above.
-      # Never unregister the shared host's handler: other jobs may be using it.
-      - name: Restore verified Debian downloads
-        id: deb-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/pib-debs
-          key: pib-debs-v2-${{ matrix.arch }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-lookup
-          restore-keys: |
-            pib-debs-v2-${{ matrix.arch }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-
-            pib-debs-v2-${{ matrix.arch }}-
-      - name: Build, sign, verify, and inspect the checked-in example SWU
+      - name: Start pib package through the launcher (its set-up, no build)
         env:
           PIB_IMAGE: palette-image-builder:ci
-          PIB_TEST_OUTPUT: ${{ runner.temp }}/pib-smoke
+          PIB_PACKAGE_VOLUME: pib-package-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          trap 'docker volume rm -f "$PIB_PACKAGE_VOLUME" > /dev/null 2>&1 || true' EXIT
+          mkdir -p "$RUNNER_TEMP/pib-package-start" && cd "$RUNNER_TEMP/pib-package-start"
+          # "pib package --list" (not --help, which skips it) runs sbp/setup.sh first: sbp's local
+          # repo, nginx, apt pins and apt-get update against SiMa.ai's release repo. pib then lists
+          # sbp's packages, which must come from the image's own sbp at the pinned commit.
+          python3 "$GITHUB_WORKSPACE/palette-image-builder/ci/check-sbp-start.py" \
+            python3 "$GITHUB_WORKSPACE/palette-image-builder/host/pib"
+      - name: Build stand-in packages through pib package
+        timeout-minutes: 30  # a few minutes normally; each pib call is stopped after 15
+        env:
+          PIB_IMAGE: palette-image-builder:ci
+          PIB_PACKAGE_CHECK_VOLUME: pib-package-ci-check-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          # the container is named after the volume (host/pib): stop it first, or the volume stays
+          trap 'docker rm -f "$PIB_PACKAGE_CHECK_VOLUME" > /dev/null 2>&1 || true
+                docker volume rm -f "$PIB_PACKAGE_CHECK_VOLUME" > /dev/null 2>&1 || true' EXIT
+          # pib package, through the launcher, builds stand-ins for the kernel and smifb
+          # (ci/sbp-fixture: recipes shaped like the real ones, sources that build in seconds)
+          # with the image's own sbp, and the check reads what reaches custom-debs/.
+          python3 "$GITHUB_WORKSPACE/palette-image-builder/ci/check-sbp-build.py" \
+            python3 "$GITHUB_WORKSPACE/palette-image-builder/host/pib"
+      # Fork PRs have no published image digest. Qualify Neat minimal locally
+      # on ARM; trusted pushes use the downstream published-image workflow.
+      - name: Build and qualify Neat Minimal with its custom WireGuard kernel
+        if: github.event_name == 'pull_request' && matrix.arch == 'aarch64'
+        env:
+          PIB_IMAGE: palette-image-builder:neat-ci
+          PIB_EXAMPLE: neat-minimal
+          PIB_TEST_OUTPUT: ${{ runner.temp }}/pib-neat-smoke
           PIB_DEB_CACHE: ${{ runner.temp }}/pib-debs
         run: |
+          set -euo pipefail
+          docker build --build-arg PIB_BASE_IMAGE=palette-image-builder:ci \
+            -f palette-image-builder/examples/neat-minimal/Dockerfile \
+            -t "$PIB_IMAGE" palette-image-builder
           set -o pipefail
-          palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-smoke.log"
-      - name: Identify qualified package-cache contents
-        id: deb-cache-content
-        env:
-          CACHE_DIR: ${{ runner.temp }}/pib-debs
-        run: |
-          python3 - <<'PYTHON'
-          import hashlib
-          import os
-          from pathlib import Path
-          cache = Path(os.environ['CACHE_DIR'])
-          digest = hashlib.sha256()
-          for path in sorted(cache.glob('*.deb')):
-              digest.update(path.name.encode())
-              with path.open('rb') as stream:
-                  digest.update(hashlib.file_digest(stream, 'sha256').digest())
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'digest={digest.hexdigest()}\n')
-          PYTHON
-      - name: Save qualified package-cache contents
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/pib-debs
-          key: pib-debs-v2-${{ matrix.arch }}-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-${{ steps.deb-cache-content.outputs.digest }}
-      - name: Report authenticated package-cache use
+          palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-neat-smoke.log"
+      - name: Discard generated signing identities
         if: always()
-        env:
-          MMDEBSTRAP_LOG: ${{ runner.temp }}/pib-smoke/workspace/configs/images/mmdebstrap.log
         run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          log = Path(os.environ['MMDEBSTRAP_LOG'])
-          lines = [line for line in log.read_text().splitlines() if line.startswith('pib: Debian cache ')] if log.exists() else []
-          print('\n'.join(lines) or 'No package-cache report was produced.')
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
-              output.write('\n### Verified Debian download cache\n\n```text\n' + '\n'.join(lines) + '\n```\n')
-          PY
+          if [[ -f palette-image-builder/ci/cleanup-signing-material.sh ]]; then
+            bash palette-image-builder/ci/cleanup-signing-material.sh \
+              --owner "$PIB_SMOKE_OWNER" \
+              "${RUNNER_TEMP}/pib-neat-smoke"
+          fi
       - name: Upload qualification logs and metadata
-        if: always()
+        if: always() && github.event_name == 'pull_request' && matrix.arch == 'aarch64'
         uses: actions/upload-artifact@v7
         with:
           name: pib-qualification-${{ matrix.arch }}
           if-no-files-found: warn
           path: |
-            ${{ runner.temp }}/pib-smoke.log
-            ${{ runner.temp }}/pib-smoke/workspace/configs/images/mmdebstrap.log
-            ${{ runner.temp }}/pib-smoke/workspace/image.yaml
-            ${{ runner.temp }}/pib-smoke/workspace/out/*.manifest.json
-            ${{ runner.temp }}/pib-smoke/workspace/out/*.cdx.json
-            ${{ runner.temp }}/pib-smoke/workspace/out/SHA256SUMS
+            ${{ runner.temp }}/pib-neat-smoke.log
+            ${{ runner.temp }}/pib-neat-smoke/workspace/configs/images/mmdebstrap.log
+            ${{ runner.temp }}/pib-neat-smoke/workspace/image.yaml
+            ${{ runner.temp }}/pib-neat-smoke/workspace/out/*.manifest.json
+            ${{ runner.temp }}/pib-neat-smoke/workspace/out/*.cdx.json
+            ${{ runner.temp }}/pib-neat-smoke/workspace/out/SHA256SUMS
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v4
@@ -156,7 +158,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push qualified architecture image
+      - name: Push unit-tested architecture image
         if: github.event_name != 'pull_request'
         env:
           IMAGE: ${{ steps.image.outputs.repository }}
@@ -194,12 +196,12 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install metadata tooling
-        run: python -m pip install -r palette-image-builder/deps/install-requirements.txt
+        run: python -m pip install -r palette-image-builder/deps/install-requirements.txt PyYAML==6.0.2
       - name: Test portable installer and sdk/pib resolution
         run: python -m unittest discover -s palette-image-builder/package-tests -p "test_*.py"
 
   publish:
-    name: Publish qualified multi-platform image
+    name: Publish unit-tested multi-platform image
     if: github.event_name != 'pull_request'
     needs: [build, package-tests]
     runs-on: ubuntu-24.04
@@ -224,7 +226,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Stage and promote tested digests
+      - name: Stage and promote unit-tested digests
         id: promote
         env:
           IMAGE: ${{ steps.image.outputs.repository }}
@@ -252,8 +254,8 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "image_resource=ghcr:${IMAGE#ghcr.io/}@${digest}" >> "$GITHUB_OUTPUT"
           {
-            echo "### Qualified Palette Image Builder images"
-            echo "Native x86_64 and ARM64 custom-SWU tests passed."
+            echo "### Unit-tested Palette Image Builder images"
+            echo "Native unit tests and portable installer tests passed; SWUs qualify downstream."
             # shellcheck disable=SC2016
             printf '\n```text\n%s\n%s\n```\n' "$STAGED" "$PROMOTION_TAGS"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -269,7 +271,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r palette-image-builder/deps/install-requirements.txt
-      - name: Prepare installer bound to the qualified multi-platform digest
+      - name: Prepare installer bound to the unit-tested multi-platform digest
         env:
           IMAGE_RESOURCE: ${{ needs.publish.outputs.image_resource }}
         run: |
@@ -343,6 +345,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Wait for Docker before installing the published package
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          sudo systemctl start docker
+          for attempt in {1..12}; do
+            if timeout 5s docker info; then
+              exit 0
+            fi
+            echo "Docker is not ready yet (${attempt}/12)."
+            sleep 5
+          done
+          sudo systemctl status docker --no-pager || true
+          sudo journalctl -u docker --no-pager -n 80 || true
+          exit 1
       - name: Install the published subfolder package using sima-cli
         run: |
           set -euo pipefail
@@ -353,3 +370,10 @@ jobs:
           cd "$RUNNER_TEMP/pib-installed-project"
           "$HOME/.local/bin/pib" init project --example custom-image
           cmp "$GITHUB_WORKSPACE/palette-image-builder/examples/custom-image/image.yaml" project/image.yaml
+      - name: Start pib package with the image the installer bound
+        run: |
+          set -euo pipefail
+          # pib package runs the image every pib command runs: the installed launcher's default,
+          # the published digest sima-cli downloaded above. Its set-up must pass there too.
+          mkdir -p "$RUNNER_TEMP/pib-package-start" && cd "$RUNNER_TEMP/pib-package-start"
+          python3 "$GITHUB_WORKSPACE/palette-image-builder/ci/check-sbp-start.py" "$HOME/.local/bin/pib"

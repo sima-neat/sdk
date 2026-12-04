@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="948" viewBox="0 0 1280 948" role="img" aria-labelledby="palette-stack-title palette-stack-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1100" viewBox="0 0 1280 1100" role="img" aria-labelledby="palette-stack-title palette-stack-desc">
 <title id="palette-stack-title">Palette SDK system stack</title>
-<desc id="palette-stack-desc">On the developer computer, sima-cli installs and configures the Palette SDK environment and the separate Palette Image Builder companion. The SDK environment includes application development tools and a Model Compiler extension installed during SDK setup. Application source and models become custom Debian packages containing applications and model assets. PIB combines these with image specifications, overlays, hooks and signing keys to produce signed SWU updates and full disk images for an ARM64 Modalix DevKit.</desc>
+<desc id="palette-stack-desc">On your computer, sima-cli manages the SDK and separate PIB container. SDK application tools and the Model Compiler produce application and model Debian packages. Optionally, PIB builds custom kernel packages from kernel source, configuration and a FIT signing key using pib package, an ARM64 compiler, make and Debian packaging tools. Both package paths feed PIB image assembly alongside image.yaml, overlays, hooks and signing keys. PIB emits signed SWU updates and disk images for an ARM64 Modalix DevKit.</desc>
 <defs>
 <style>
 text {font-family:'IBM Plex Sans','Helvetica Neue',Arial,sans-serif;fill:#f5f5f7}
@@ -13,69 +13,69 @@ text {font-family:'IBM Plex Sans','Helvetica Neue',Arial,sans-serif;fill:#f5f5f7
 <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#2a9c4f"/></marker>
 <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#5998dd"/></marker>
 </defs>
-<rect width="1280" height="948" fill="#0d1117"/>
-
+<rect width="1280" height="1100" fill="#0d1117"/>
 <text x="48" y="52" class="eyebrow blue">PALETTE SYSTEM BUILDER’S GUIDE</text>
 <text x="48" y="104" class="title">Palette SDK system stack</text>
-<text x="48" y="144" class="body muted">Build applications and compile models. Assemble and sign the system image.</text>
-<rect x="32" y="184" width="948" height="640" rx="8" fill="#171c25" stroke="#404857" stroke-width="1.2"/>
-<text x="56" y="216" class="eyebrow muted">YOUR COMPUTER</text>
-<text x="1040" y="216" class="eyebrow muted">ON YOUR DEVICE</text>
-<path d="M244 308 V352" class="control"/>
-<path d="M788 308 V352" class="control"/>
-<path d="M428 500 H620" class="flow"/>
-<path d="M956 500 H1040" class="flow"/>
-<path d="M244 700 V652" class="flow"/>
-<path d="M788 700 V652" class="flow"/>
+<text x="48" y="144" class="body muted">Prepare software packages. Optionally customize the kernel. Assemble and sign the image.</text>
+<rect x="32" y="184" width="948" height="800" rx="8" fill="#171c25" stroke="#404857" stroke-width="1.2"/>
+<text x="56" y="216" class="eyebrow muted">YOUR COMPUTER · DOCKER CONTAINERS</text>
+<path d="M266 308 V352" class="control"/>
+<path d="M746 308 V352" class="control"/>
+<path d="M266 668 V752" class="flow"/>
+<path d="M746 668 V752" class="control"/>
+<path d="M956 856 H1040" class="flow"/>
 <rect x="56" y="244" width="900" height="64" rx="8" fill="#0d1117" stroke="#404857" stroke-width="1.2"/>
 <text x="80" y="284" class="name">sima-cli</text>
 <text x="224" y="284" class="body muted">Install tools · configure the SDK · manage the PIB companion</text>
-<rect x="56" y="352" width="372" height="300" rx="8" fill="#17283b" stroke="#5998dd" stroke-width="1.2"/>
-<text x="80" y="388" class="h blue">Palette SDK environment</text>
-<text x="80" y="416" class="body muted">Application + model development</text>
-<rect x="80" y="436" width="324" height="84" rx="8" fill="#0d1117" stroke="#404857" stroke-width="1.2"/>
-<text x="96" y="460" class="name">Application development</text>
-<text x="96" y="484" class="body muted">C/C++ toolchain · ARM64 sysroot</text>
-<text x="96" y="508" class="body muted">Neat libraries · editor · debug tools</text>
-<rect x="80" y="536" width="324" height="96" rx="8" fill="#252238" stroke="#d1cee6" stroke-width="1.2"/>
-<text x="96" y="564" class="name purple">Model Compiler extension</text>
-<text x="96" y="588" class="body">Installed during SDK setup</text>
-<text x="96" y="612" class="body muted">Models → compiled model artifacts</text>
-<rect x="620" y="352" width="336" height="300" rx="8" fill="#142b21" stroke="#2a9c4f" stroke-width="1.2"/>
-<text x="644" y="388" class="h green">Palette Image Builder</text>
-<text x="644" y="416" class="body muted">Separate companion container</text>
-<text x="644" y="456" class="body">Build the eLxr root filesystem</text>
-<text x="644" y="488" class="body">Apply packages, overlay and hooks</text>
-<text x="644" y="520" class="body">Sign and verify the update</text>
-<path d="M644 544 H932" stroke="#404857"/>
-<text x="660" y="572" class="name">Signed update: .swu</text>
-<text x="660" y="596" class="body">Disk image: .img.gz</text>
-<text x="644" y="624" class="body muted">Manifest · SBOM · checksums</text>
-<rect x="644" y="556" width="4" height="44" fill="#d26728"/>
-<rect x="1040" y="352" width="208" height="300" rx="8" fill="#171c25" stroke="#404857" stroke-width="1.2"/>
-<text x="1060" y="392" class="h">Modalix DevKit</text>
-<text x="1060" y="452" class="name">eLxr system</text>
-<text x="1060" y="484" class="body">Applications</text>
-<text x="1060" y="508" class="body">and model runtime</text>
-<path d="M1060 536 H1228" stroke="#404857"/>
-<text x="1060" y="576" class="body">Run on ARM64</text>
-<text x="1060" y="608" class="body muted">Validate on hardware</text>
-<rect x="56" y="700" width="372" height="96" rx="8" fill="#0d1117" stroke="#404857" stroke-width="1.2"/>
-<text x="80" y="732" class="name">Application source + models</text>
-<text x="80" y="764" class="body muted">Your workspace and build inputs</text>
-<rect x="620" y="700" width="336" height="96" rx="8" fill="#0d1117" stroke="#404857" stroke-width="1.2"/>
-<text x="644" y="732" class="name">PIB project + signing keys</text>
-<text x="644" y="764" class="body muted">image.yaml · overlay · hooks</text>
-<rect x="440" y="448" width="168" height="44" fill="#171c25"/>
-<text x="524" y="468" class="body" text-anchor="middle">Your .deb packages</text>
-<text x="524" y="488" class="body muted" text-anchor="middle">apps + model assets</text>
-<rect x="984" y="464" width="52" height="28" fill="#0d1117"/>
-<text x="1012" y="484" class="small muted" text-anchor="middle">DEPLOY</text>
-<rect x="252" y="660" width="76" height="28" fill="#171c25"/>
-<text x="264" y="680" class="small muted">INPUTS</text>
-<rect x="796" y="660" width="76" height="28" fill="#171c25"/>
-<text x="808" y="680" class="small muted">INPUTS</text>
-<text x="56" y="856" class="body muted">Build host: x86_64 or ARM64  ·  Target system: ARM64</text>
-<path d="M48 888 H1232" stroke="#404857"/>
-<text x="48" y="920" class="body muted">The SDK environment includes setup-managed extensions. PIB runs independently of the SDK container.</text>
+<rect x="56" y="352" width="420" height="316" rx="8" fill="#15263b" stroke="#5998dd" stroke-width="1.2"/>
+<text x="80" y="392" class="h blue">Palette SDK environment</text>
+<text x="80" y="424" class="body muted">Inputs: application source + models</text>
+<rect x="80" y="448" width="372" height="84" rx="8" fill="#0d1117" stroke="#404857"/>
+<text x="96" y="476" class="name">Application development</text>
+<text x="96" y="500" class="body muted">C/C++ toolchain · ARM64 sysroot</text>
+<text x="96" y="522" class="body muted">Neat libraries · editor · debug tools</text>
+<rect x="80" y="548" width="372" height="96" rx="8" fill="#29263a" stroke="#d1cee6"/>
+<text x="96" y="576" class="name purple">Model Compiler extension</text>
+<text x="96" y="600" class="body">Installed during SDK setup</text>
+<text x="96" y="624" class="body muted">Models → compiled model artifacts</text>
+<rect x="536" y="352" width="420" height="316" rx="8" fill="#142b20" stroke="#2a9c4f" stroke-width="1.2"/>
+<text x="560" y="392" class="h green">Optional custom kernel build</text>
+<text x="560" y="424" class="body muted">Runs in PIB · separate from the SDK</text>
+<text x="560" y="464" class="name">pib package -p linux</text>
+<text x="560" y="496" class="body">Kernel source + config + FIT signing key</text>
+<path d="M560 520 H932" stroke="#404857"/>
+<text x="560" y="548" class="small green">BUNDLED BUILD TOOLS</text>
+<text x="560" y="576" class="body">ARM64 compiler · make</text>
+<text x="560" y="604" class="body">Debian packaging tools</text>
+<text x="560" y="640" class="body muted">Kernel + selected modules · headers</text>
+<rect x="280" y="686" width="188" height="44" fill="#171c25"/>
+<text x="292" y="704" class="body">Application + model</text>
+<text x="292" y="726" class="body muted">.deb packages</text>
+<rect x="760" y="686" width="196" height="44" fill="#171c25"/>
+<text x="772" y="704" class="body">Custom kernel .debs</text>
+<text x="772" y="726" class="body muted">custom-debs/</text>
+<rect x="56" y="752" width="900" height="208" rx="8" fill="#142b20" stroke="#2a9c4f" stroke-width="1.2"/>
+<text x="80" y="792" class="h green">PIB · image assembly</text>
+<text x="80" y="824" class="body muted">Same PIB companion container</text>
+<text x="80" y="864" class="body">image.yaml · overlay · hooks</text>
+<text x="80" y="892" class="body">Package + image signing keys</text>
+<text x="80" y="928" class="body muted">pib sign-debs → pib build --sign</text>
+<path d="M400 808 V936" stroke="#404857"/>
+<text x="424" y="836" class="body">Build the eLxr root filesystem</text>
+<text x="424" y="864" class="body">Apply packages and configuration</text>
+<text x="424" y="892" class="body">Sign and verify the image</text>
+<text x="424" y="928" class="body muted">Manifest · SBOM · checksums</text>
+<rect x="724" y="812" width="4" height="80" fill="#d26728"/>
+<text x="740" y="840" class="name">Signed .swu</text>
+<text x="740" y="872" class="body">Disk .img.gz</text>
+<text x="1040" y="720" class="eyebrow muted">ON YOUR DEVICE</text>
+<rect x="1040" y="752" width="208" height="208" rx="8" fill="#171c25" stroke="#404857" stroke-width="1.2"/>
+<text x="1060" y="792" class="h">Modalix DevKit</text>
+<text x="1060" y="832" class="name">eLxr system</text>
+<text x="1060" y="864" class="body">Apps + model runtime</text>
+<text x="1060" y="900" class="body">ARM64 kernel + modules</text>
+<text x="1060" y="936" class="body muted">Validate on hardware</text>
+<text x="56" y="1016" class="body muted">Build host: x86_64 or ARM64  ·  Target system: ARM64</text>
+<path d="M48 1040 H1232" stroke="#404857"/>
+<text x="48" y="1072" class="body muted">Use the standard kernel unless you need changes. PIB can build kernel packages and images without the SDK.</text>
 </svg>

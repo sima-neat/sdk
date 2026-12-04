@@ -1,0 +1,35 @@
+# Minimal eLxr plus pinned Neat runtime/Python, sima-cli, and Sentinel.
+# Runtime artifacts are pinned in versions.json; the custom WireGuard kernel is in kernel.json.
+base: minimal
+target: modalix
+slots: ab
+release: 3.0.1
+version: 3.0.1.9
+vendor: PIB Neat Example
+packages:
+  add:
+    - pib-neat-minimal
+    - sima-neat=0.6.2
+    - simaai-runtime=0.6.2
+    - simaai-runner=0.6.2
+    - simaai-scheduler=0.6.2
+    - simaai-kernels-dev=0.6.2
+    - simaai-kernels-firmware=0.6.2
+    - neat-codecs=0.6.2
+    - sima-lmm-core=0.6.2
+    - python3-pyneat=0.6.2
+    - wireguard-tools
+    - docker.io
+    - docker-cli
+    - python3-pip
+    - sima-cli=2.1.23
+    - simaai-sentinel=0.2.0+45ae251879d6
+  remove: []
+overlay: overlay/
+hooks: [hooks/enable-example.sh]
+signing:
+  ca: keys/ca.crt
+  cert: keys/swu-signing.crt
+  key: keys/swu-signing.key
+debs:
+  key: keys/debs-signing.asc

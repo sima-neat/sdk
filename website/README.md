@@ -36,12 +36,12 @@ The favicon is the square SiMa brand mark from
 The manifest records the hostname and publication allowlist. `site-settings.cjs`
 selects the channel: production uses `sdk/pib` with source links to `main`;
 `DOCS_CHANNEL=preview` uses `sdk/pib@develop` with source links to `develop`
-and serves the site under `/staging-preview/`. To preview that layout locally:
+and serves the site under `/docs/sys-builder/` on `developer-stg.sima.ai`. To preview that layout locally:
 
 ```sh
 DOCS_CHANNEL=preview npm run build
 npm run serve -- --host 127.0.0.1 --port 3040 --no-open
-# Open http://127.0.0.1:3040/staging-preview/
+# Open http://127.0.0.1:3040/docs/sys-builder/
 ```
 
 Preview pages carry noindex metadata. The GitHub
@@ -64,33 +64,45 @@ anchor IDs so cross-document links work in every language.
 
 Before pushing, run `npm run build` to check every locale and its internal links.
 
-## GitHub Pages workflow
+## Documentation publishing
 
-`.github/workflows/docs-pages.yml` builds all languages for documentation pull
-requests and `sdk-docs-*` tags without publishing. Pushes or manual dispatches on
-`main` and `develop` publish a combined artifact through `github-pages`:
+`.github/workflows/docs-pages.yml` builds both channels in all five languages.
+Pull requests, documentation tags, and dispatches on feature branches validate
+without publishing.
 
-- `/` is built only from current `main`.
-- `/staging-preview/` is built only from current `develop`.
+- `main` publishes the production build to GitHub Pages at `sdk.neat.sima.ai`.
+- `develop` publishes the preview build to
+  `https://developer-stg.sima.ai/docs/sys-builder/` through Vulcan staging.
 
-Publication runs are serialized without cancelling active deployments. The
-publisher checks out both current branch heads after acquiring that workflow
-slot and records their commits in `publication.json`; an older queued event
-therefore cannot restore older branch content. Both subtrees are rebuilt and
-shipped together so neither deployment erases the other. If `main` does not yet
-contain this new site, the root displays a release-pending landing page while
-the develop preview remains available. Build failures preserve the deployed site.
-This workflow does not publish PIB packages: preview installation requires a
-qualified `sdk/pib@develop` package from the separate image workflow.
+The publications have separate concurrency groups and destinations. Each
+publisher consumes the validated artifact from its own run. Superseded develop
+builds skip publication when the branch head has moved.
 
-Repository Pages settings and environment rules must permit deployments from
-both `main` and `develop`; DNS is managed separately in Vulcan. Feature-branch
-pushes and manual dispatches on other refs do not publish.
+Staging uploads are limited to `s3://sima-neat-sys-builder-docs-staging/docs/sys-builder/`.
+The dedicated `NeatStagingSysBuilderDocsPublisherRole` trusts only
+`repo:sima-neat/sdk:ref:refs/heads/develop`; the publishing job deliberately has
+no GitHub environment so its OIDC subject retains that exact branch ref.
+The existing `vulcan-resolve-config` workflow reads the staging Developer Center
+distribution settings. The dedicated bucket and its matching KMS alias are
+explicit staging constants, separate from the shared root docs publisher. The
+publisher replaces only its own prefix and invalidates `/docs/sys-builder` and `/docs/sys-builder/*`.
+
+Vulcan's staging routing and publisher role must be deployed before enabling
+publication from `develop`. See Vulcan's `docs/sys-builder-staging.md` guide.
+No AWS credentials are stored as GitHub secrets. Staging retains the Developer
+Center's network access restrictions and noindex response policy. Preview HTML
+also carries noindex metadata and does not include a GitHub Pages `CNAME` file.
+
+GitHub Pages environment protection remains limited to `main`. A failed staging
+build does not publish. This workflow does not publish PIB packages: preview
+installation still requires a qualified `sdk/pib@develop` package from the
+separate image workflow.
 
 ## Reader paths
 
-The published menu contains four pages, in order: Palette SDK System Stack,
-Custom Image Workflow, Example Image, and Palette Image Builder Reference.
+The published menu contains Palette SDK System Stack, Custom Image Workflow,
+Build Kernel Packages, Example Image (with Neat Minimal beneath it), and
+Palette Image Builder Reference.
 The workflow explains the general lifecycle; the example owns the runnable sample
 recipe; the reference owns technical rules and troubleshooting. The lower-level
 system-software draft remains in the repository but is excluded from publication.

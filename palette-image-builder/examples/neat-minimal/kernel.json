@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/SiMa-ai/simaai-linux.git",
+  "commit": "d0e1422923f0ce920928c405ca6d5ec40d8fa23b",
+  "config": "arch/arm64/configs/simaai_modalix_defconfig",
+  "symbol": "CONFIG_WIREGUARD",
+  "value": "m",
+  "branch": "pib-wireguard"
+}

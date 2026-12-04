@@ -1,6 +1,6 @@
 # 自訂映像工作流程
 
-使用 Palette SDK 的搭配工具 Palette Image Builder（PIB），將軟體與系統設定組成自訂 Modalix eLxr 映像。本頁說明整體流程。完整的套件、服務與覆蓋檔案實作步驟，請參閱[範例映像](palette-image-builder-example.md)。
+使用 Palette SDK (software development kit) 的搭配工具 Palette Image Builder（PIB (Palette Image Builder)），將軟體與系統設定組成自訂 Modalix eLxr 映像。本頁說明整體流程。完整的套件、服務與覆蓋檔案實作步驟，請參閱[範例映像](palette-image-builder-example.md)。
 
 ## 安裝 PIB
 
@@ -34,7 +34,7 @@ cd my-image
 | `overlay/` | 複製到根檔案系統的設定與其他檔案 |
 | `hooks/` | 套件安裝後的變更，例如啟用服務 |
 
-使用 Palette SDK 建置應用程式並編譯模型，再將目標所需檔案打包。PIB 負責組合套件，不編譯應用程式原始碼。各元件的角色請參閱 [Palette SDK 系統堆疊](sdk-architecture.md)。
+使用 Palette SDK 建置應用程式並編譯模型，再將目標所需檔案打包。PIB 負責組合套件，不編譯應用程式原始碼。各元件的角色請參閱 [Palette SDK 系統堆疊](sdk-architecture.md)。核心是例外：`pib package` 會從 SiMa 的公開原始碼或您自己的原始碼，將核心建置成 `custom-debs/` 中的核心套件，請參閱[建置核心](palette-image-builder-kernel.md)。
 
 `image.yaml` 應列出 Debian 套件名稱，而非 `.deb` 檔名。檔案使用覆蓋目錄，安裝後變更使用掛鉤。套件、核心與掛鉤的詳細規則請參閱[自訂設定參考](palette-image-builder-reference.md#customization)。
 
@@ -47,11 +47,17 @@ pib keys init --cn 'My Company Development'
 ```
 
 
-設定完成後，請離線保存 CA 私密金鑰。更新現有板卡時保留同一 CA；出貨映像應使用組織的正式簽署程序。外部金鑰、憑證更新及分離建置與簽署流程，請參閱[簽署參考](palette-image-builder-reference.md#signing)。
+設定完成後，請離線保存 CA (certificate authority) 私密金鑰。更新現有板卡時保留同一 CA；出貨映像應使用組織的正式簽署程序。外部金鑰、憑證更新及分離建置與簽署流程，請參閱[簽署參考](palette-image-builder-reference.md#signing)。
 
 ## 4. 設定板卡登入
 
-**若要使用 UART／主控台密碼登入，請在建置前設定 `PIB_CREDENTIALS`。** 建立簽署金鑰不會設定登入密碼。若未提供此檔案，新映像的 `root` 與 `sima` 密碼都會鎖定，因此即使 SSH 金鑰存取正常，主控台密碼登入仍會失敗。
+:::warning 僅供開發使用的存取方式
+
+下方的密碼與 SSH 存取範例僅供開發使用。正式產品映像不應包含供開發板本機或遠端存取使用的共用密碼或共用 SSH 授權公開金鑰。正式產品應設計為由產品主動向受信任的服務建立經過身分驗證的連線，再透過這些服務實施的存取控制來管理裝置。
+
+:::
+
+**若要使用 UART (universal asynchronous receiver/transmitter)／主控台密碼登入，請在建置前設定 `PIB_CREDENTIALS`。** 建立簽署金鑰不會設定登入密碼。若未提供此檔案，新映像的 `root` 與 `sima` 密碼都會鎖定，因此即使 SSH (Secure Shell) 金鑰存取正常，主控台密碼登入仍會失敗。
 
 在專案目錄中使用主機的 OpenSSL，產生含有密碼雜湊的受保護檔案。先輸入並確認 `root` 密碼，再輸入並確認 `sima` 密碼：
 
@@ -80,14 +86,14 @@ pib verify
 ```
 
 
-建置會建立新的根檔案系統、套用專案輸入、產生部署檔案，並簽署及驗證 SWU。結果、套件清單、SBOM 與檢查碼都儲存在 `out/`。
+建置會建立新的根檔案系統、套用專案輸入、產生部署檔案，並簽署及驗證 SWU (software update package)。結果、套件清單、SBOM (software bill of materials) 與檢查碼都儲存在 `out/`。
 
 ## 6. 部署與維護
 
 | 產物 | 部署用途 |
 |---|---|
 | 已簽署的 `.swu` | 更新運作中的板卡 |
-| `.img.gz` | 初始磁碟佈建或復原 |
+| [`.img.gz`](palette-image-builder-flashing.md) | 初始磁碟佈建或復原 |
 
 部署前請準備板卡存取方式並建立 CA 信任。遵循[板卡存取](palette-image-builder-reference.md#board-access)與 [SWU 安裝](palette-image-builder-reference.md#installing-an-swu)程序；建置成功不代表板卡已變更或通過驗證。
 
@@ -99,3 +105,7 @@ pib verify
 
 - [範例映像](palette-image-builder-example.md)：逐步建置內附的應用程式套件、設定與服務。
 - [Palette Image Builder 參考](palette-image-builder-reference.md)：命令、自訂規則、簽署、疑難排解與板卡操作。
+
+## 下載 CI 範例映像檔
+
+可直接使用的 Neat 開發映像、下載、驗證及 **DevKit 內更新**請參閱 [Neat Minimal](palette-image-builder-neat-minimal.md)。該主題也說明開發登入，以及正式環境停用 SSH 和佈建更新信任的指引。

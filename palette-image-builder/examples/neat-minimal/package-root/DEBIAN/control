@@ -1,0 +1,8 @@
+Package: pib-neat-minimal
+Version: 1.0.0
+Architecture: all
+Maintainer: PIB Neat Example <example@example.invalid>
+Section: misc
+Priority: optional
+Depends: python3, python3-pyneat, python3-pip, sima-neat, sima-cli, simaai-sentinel
+Description: Application for the minimal Neat Modalix image

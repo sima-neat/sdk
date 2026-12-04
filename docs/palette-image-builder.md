@@ -1,6 +1,6 @@
 # Custom Image Workflow
 
-Use Palette Image Builder (PIB), a companion to Palette SDK, to turn your software
+Use Palette Image Builder (PIB), a companion to Palette SDK (software development kit), to turn your software
 and system configuration into a custom Modalix eLxr image. This page explains the
 general process. For a complete package, service, and overlay recipe, follow
 [Example Image](palette-image-builder-example.md).
@@ -48,6 +48,9 @@ Run subsequent commands from your project directory.
 Build applications and compile models with Palette SDK, then package the required
 files for the target. PIB assembles packages; it does not compile application
 source. See [Palette SDK System Stack](sdk-architecture.md) for the component roles.
+The kernel is the exception: `pib package` builds it, from SiMa's public source
+or yours, into kernel packages in `custom-debs/`; see
+[Building the kernel](palette-image-builder-kernel.md).
 
 List Debian package names in `image.yaml`, rather than `.deb` filenames. Use an
 overlay for files and a hook for changes that must follow package installation.
@@ -62,14 +65,20 @@ For development, create your project signing identity once:
 pib keys init --cn 'My Company Development'
 ```
 
-Keep the CA private key offline after setup. Preserve the same CA when updating
+Keep the CA (certificate authority) private key offline after setup. Preserve the same CA when updating
 existing boards, and use your organization's production signing process for
 shipping images. See the [signing reference](palette-image-builder-reference.md#signing)
 for external keys, renewal, and separate build/sign workflows.
 
 ## 4. Configure board login
 
-**For UART/console password login, set `PIB_CREDENTIALS` before building.** Signing-key creation does not set login passwords. Without this file, a fresh image leaves both `root` and `sima` passwords locked, so console password login fails even if SSH key access works.
+:::warning Development access only
+
+The password and SSH access examples below are for development. Do not ship production images with shared passwords or shared authorized SSH keys for local or remote board access. For production, design the product to initiate authenticated connections to trusted services and manage the device through access controls enforced by those services.
+
+:::
+
+**For UART (universal asynchronous receiver/transmitter)/console password login, set `PIB_CREDENTIALS` before building.** Signing-key creation does not set login passwords. Without this file, a fresh image leaves both `root` and `sima` passwords locked, so console password login fails even if SSH (Secure Shell) key access works.
 
 From the project directory, use OpenSSL on the host to generate a protected file containing password hashes. Enter and confirm a password for `root`, then for `sima`:
 
@@ -99,15 +108,15 @@ pib verify
 ```
 
 The build creates a new root filesystem, applies the project inputs, generates
-deployment artifacts, and signs and verifies the SWU. Results are written to
-`out/`, alongside a package manifest, SBOM, and checksums.
+deployment artifacts, and signs and verifies the SWU (software update package). Results are written to
+`out/`, alongside a package manifest, SBOM (software bill of materials), and checksums.
 
 ## 6. Deploy and maintain
 
 | Artifact | Deployment purpose |
 |---|---|
 | Signed `.swu` | Update a running board |
-| `.img.gz` | Initial disk provisioning or recovery |
+| [`.img.gz`](palette-image-builder-flashing.md) | Initial disk provisioning or recovery |
 
 Prepare board access and establish trust in your CA before deployment. Follow the
 [board access](palette-image-builder-reference.md#board-access) and
@@ -125,3 +134,7 @@ See [media and partition layout](palette-image-builder-reference.md#media-and-pa
 
 - [Example Image](palette-image-builder-example.md): build the included application package, configuration, and service step by step.
 - [Palette Image Builder Reference](palette-image-builder-reference.md): commands, customization rules, signing, troubleshooting, and board operations.
+
+## Download the CI sample image
+
+For the usable Neat development image, download, verification, and **on-DevKit update** instructions, see [Neat Minimal](palette-image-builder-neat-minimal.md). The topic also explains the development login and production guidance for disabling SSH and provisioning update trust.

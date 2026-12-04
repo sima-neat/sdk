@@ -7,7 +7,7 @@ the [builder README](../palette-image-builder/README.md).
 ## Installation
 
 The standard installer is `sima-cli neat install sdk/pib`. It reads the `pib/`
-metadata subfolder of the selected SDK publication, pulls its qualified
+metadata subfolder of the selected SDK (software development kit) publication, pulls its qualified
 multi-platform image, and installs the portable host launcher. Python comes from
 your sima-cli setup; build tools remain in the container. The default target uses
 main; `sdk/pib@develop` and `sdk/pib@<release>` select other publications.
@@ -35,7 +35,7 @@ export PATH="$HOME/.local/bin:$PATH"
 pib doctor
 ```
 
-The emulator is installed in the x86 image. At runtime, privileged PIB starts
+The emulator is installed in the x86 image. At runtime, privileged PIB (Palette Image Builder) starts
 register it with the Docker host's Linux kernel only when a working ARM64 handler
 is missing. An existing working handler is preserved; native ARM64 needs no
 emulator registration. This runtime setup must be repeated after a Docker-host
@@ -49,10 +49,14 @@ Set these optional variables in the host shell that runs `pib`. File paths must 
 |---|---|---|
 | `PIB_IMAGE` | All commands | Override the installed container image with an explicit image tag or digest. |
 | `PIB_CREDENTIALS` | `pib build` | File containing `root:<hash>` and `sima:<hash>` password hashes. Without it, fresh images lock both passwords; existing boards may retain credentials in their persistent overlay. |
-| `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | External signing key and certificate. The key can be a `pkcs11:` URI. Defaults come from the project signing configuration; the certificate must chain to the image’s trusted CA. |
+| `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | External signing key and certificate. The key can be a `pkcs11:` URI. Defaults come from the project signing configuration; the certificate must chain to the image’s trusted CA (certificate authority). |
 | `PIB_CONFIGS` | `pib init` | Advanced: use an external image configuration directory instead of bundled configurations. |
 | `PIB_PCSCD_DIR` | Signing commands | Override the Docker host’s pcscd socket directory; default `/run/pcscd`. Requires a socket accessible to the Linux container. |
 | `PIB_DEB_CACHE` | `pib build`, `pib shell` | Host directory for verified Debian package downloads. Package hashes and sizes are checked against authenticated repository metadata on every build. |
+| `PIB_KERNEL_URL`, `PIB_KERNEL_REF` | `pib package` | Kernel repository (an https URL without credentials) and branch or commit to build on every run. `--kernel-url` and `--kernel-ref` override them for one run. |
+| `PIB_KERNEL_SRC` | `pib package` | Git repository on the host, a checkout or a bare repository, holding your kernel; mounted read-only. Use it for a private repository or commits not pushed anywhere. |
+| `PIB_PKGBUILD_SRC` | `pib package` | Checkout holding the package-building tools (`pkgbuild/`) and package configurations (`configs/packages/`), used instead of the ones in the PIB image. Only those two directories are mounted, read-only. |
+| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | Parallel compile jobs; compiler cache size (default `5G`); Docker volume for the package build work tree, package repository and cache (default `pib-package-<uid>`). |
 
 ## Commands
 
@@ -78,8 +82,10 @@ The cache can contain your custom packages; keep it in your own user directory.
 | `pib init DIR --flavor minimal` | Create a project; flavors: minimal, palette |
 | `pib init DIR --example custom-image` | Copy the complete sample image spec and inputs |
 | `pib shell` | Open the selected container with the current project mounted |
-| `pib keys init --cn NAME` | Generate CA, SWU signing leaf, and Debian signing identity |
+| `pib keys init --cn NAME` | Generate CA, SWU (software update package) signing leaf, and Debian signing identity |
 | `pib keys renew --cn NAME` | Renew the leaf using the existing CA |
+| `pib keys fit` | Generate the key pair that signs kernel FIT images built by `pib package` |
+| `pib package -p linux` | Build the kernel, and palette's kernel-module packages, into `custom-debs/` |
 | `pib sign-debs` / `pib verify-debs` | Sign/check local Debian packages |
 | `pib build [--sign] [--supplier NAME]` | Build, optionally sign and verify |
 | `pib sign [FILE]` | Sign a bundle; defaults to the current project version |
@@ -90,7 +96,9 @@ The cache can contain your custom packages; keep it in your own user directory.
 All commands run inside the container. The host launcher only handles Docker,
 workspace mounts, and explicitly selected external files. `build`, `doctor`,
 `clean`, and the interactive shell use privileged device access; signing,
-verification, key generation, and project creation do not need it.
+verification, key generation, and project creation do not need it. `pib package`
+runs unprivileged and sees the project read-only, except `custom-debs/`; of
+`keys/` it sees only the kernel FIT key pair.
 
 ## Build outputs
 
@@ -194,18 +202,67 @@ packages with that identity externally, and use `pib verify-debs` before buildin
 
 Kernel packages are special: keep the release's existing kernel package name,
 found in `configs/images/image-params.yaml`. PIB selects that kernel automatically;
-it must be the only installed kernel. Local tRoot, ATF, and U-Boot replacement
-packages are rejected. The packaged U-Boot must match the one embedded in `fip.bin`.
+it must be the only installed kernel. `pib package` builds such packages from SiMa's
+kernel source or yours; see [Building the kernel](#building-the-kernel). Local
+tRoot, ATF (Arm Trusted Firmware), and U-Boot replacement packages are rejected. The packaged U-Boot must
+match the one embedded in `fip.bin`.
 
 Custom `swu.description` and `swu.script` overrides can replace the update
 instructions. Copy the release defaults from `configs/images/files/` first.
 Preserve the version/hardware compatibility placeholders, hashes, and required
-boot/SBOM members. Test changes on a board that you can recover; these scripts run
+boot/SBOM (software bill of materials) members. Test changes on a board that you can recover; these scripts run
 on the board during installation.
 
 `--dev` builds use a throwaway identity;
 they cannot be combined with `--sign` for normal delivery. Generated customer
 CA/leaf keys used for development are distinct from `--dev` mode.
+
+## Building the kernel
+
+`pib package` builds the Modalix kernel from SiMa's public kernel source or your
+own and puts the kernel's Debian packages in
+`custom-debs/`. For palette projects it also rebuilds the kernel-module packages
+palette images carry, smifb and lttng-modules, for that kernel. The PIB image
+includes the ARM64 cross toolchain these builds use, which makes the image about
+0.6 GB larger.
+
+```bash
+pib keys fit
+pib package -p linux
+pib sign-debs
+pib build --sign
+```
+
+`pib keys fit` creates `keys/fit-signing.key` and `keys/fit-signing.crt` once;
+`pib package` signs the kernel's FIT image with that key. Then choose the source:
+
+| Kernel source | How to select it |
+|---|---|
+| SiMa's public repository, branch `master` | The default: `https://github.com/SiMa-ai/simaai-linux.git` |
+| Your fork, one of its branches, or a commit | `--kernel-url https://github.com/<you>/simaai-linux.git --kernel-ref <branch>`, or `PIB_KERNEL_URL` and `PIB_KERNEL_REF` |
+| A repository on your computer | `PIB_KERNEL_SRC=<path>`: its checked-out branch, or `PIB_KERNEL_REF` |
+
+Each run looks the branch up and builds its latest commit, which `pib package`
+prints; when the branch has moved, the kernel is rebuilt. Only committed changes
+are built, and `pib package` warns about uncommitted ones. The build container has
+no credentials: name a public repository by an https URL without a token, and a
+private one by `PIB_KERNEL_SRC`, which is mounted read-only. The first build
+from a repository downloads all of it.
+
+Keep the release's kernel version (6.18.3), its `simaai_modalix_defconfig`
+configuration, and SiMa's FIT packaging. The image installs only the release's
+kernel package name, so another version is left out. A kernel package without a
+FIT (`boot/fitImage`) boots unsigned, as a plain kernel image, and `pib package`
+warns about it. It also compares the kernel's SiMa-specific headers with the
+release's, which SiMa's prebuilt software, such as the camera ISP and the MLA
+runtime, is built against, and warns when they differ. The `master` branch
+currently holds SiMa's 3.0 kernel, which has the FIT packaging and the release's
+headers, so neither warning appears.
+
+A kernel build takes about half an hour and 6-8 GB in the Docker volume
+`pib-package-<uid>`. The PIB image includes the package-building tools and package configurations;
+to build with another checkout of them (`pkgbuild/` and `configs/packages/`),
+set `PIB_PKGBUILD_SRC`.
 
 ## Signing
 
@@ -243,7 +300,13 @@ steps for encryption; `build --sign` uses the normal unencrypted signing path.
 
 ## Board access
 
-For a fresh flash, configure credentials or an authorized SSH key before building.
+:::warning Development access only
+
+The password and SSH access examples below are for development. Do not ship production images with shared passwords or shared authorized SSH keys for local or remote board access. For production, design the product to initiate authenticated connections to trusted services and manage the device through access controls enforced by those services.
+
+:::
+
+For a fresh flash, configure credentials or an authorized SSH (Secure Shell) key before building.
 To provide root and sima password hashes, create a protected credentials file
 outside the project and name it through `PIB_CREDENTIALS`:
 
@@ -270,6 +333,10 @@ chmod 600 overlay/root/.ssh/authorized_keys
 ```
 
 Root password authentication over SSH remains disabled, even when `PIB_CREDENTIALS` sets a root password. Each line authorizes one public key. After deploying the image, an authorized key can connect as `ssh root@<board-address>`. Existing boards may retain SSH configuration through their persistent overlay.
+
+## Initial flashing with netboot
+
+See [Initial Board Flashing](palette-image-builder-flashing.md) for preparing matching SiMa recovery files and flashing the PIB disk image.
 
 ## Installing an SWU
 

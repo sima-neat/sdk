@@ -1,0 +1,36 @@
+#!/bin/sh
+# Report the runtime included in the minimal Neat image; do not start inference.
+set -eu
+
+printf 'SiMa Neat minimal image\n'
+printf 'Minimal eLxr runtime for Neat C++ and Python applications on Modalix.\n\n'
+
+python3 - <<'PY'
+import importlib.metadata
+import json
+import pyneat
+
+with open('/usr/share/pib-example/versions.json') as source:
+    image = json.load(source)
+print('Platform release:', image['platform'])
+print('System PyNeat:', importlib.metadata.version('pyneat'))
+print('Python API:', pyneat.__file__)
+with open('/usr/share/pib-example/kernel-source.json') as source:
+    kernel = json.load(source)
+print('Custom kernel source:', kernel['custom_commit'])
+PY
+printf 'Neat C++ runtime: '
+dpkg-query -W -f='${Version}\n' sima-neat
+printf 'System Python: '
+python3 --version
+python3 -m pip --version
+SIMA_CLI_CHECK_FOR_UPDATE=0 sima-cli --version
+simaai-sentinel --version
+wg --version
+docker --version
+
+printf '\nRun Neat applications with system python3 or your compiled C++ executable.\n'
+printf 'Docker: check sudo docker info; run ARM64 containers with sudo docker run.\n'
+printf 'Use sima-cli --help for artifact and model tools.\n'
+printf 'Use simaai-sentinel status to inspect board monitoring.\n'
+printf 'WireGuard: inspect with modinfo wireguard; load with sudo modprobe wireguard.\n'

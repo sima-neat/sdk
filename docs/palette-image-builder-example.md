@@ -1,11 +1,19 @@
 # Example Image
 
+:::caution[Development image only]
+
+This example is for development and evaluation only. For production, design and validate security for your device and deployment: minimize installed software and enabled services, disable unnecessary remote access such as SSH (Secure Shell), replace development credentials, and protect production signing keys and update trust. Image signing and CI (continuous integration) checks alone do not establish production readiness.
+
+:::
+
 This walkthrough creates a signed Modalix image containing a small application,
 a configuration file, and a service that starts automatically. The complete sample
-ships in PIB; you do not need to clone this repository or install build tools on
+ships in PIB (Palette Image Builder); you do not need to clone this repository or install build tools on
 your computer. The same image specification is tested on x86 and ARM64 in CI.
 
 Install PIB using the [Custom Image Workflow](palette-image-builder.md#install-pib) before starting. This page focuses on the files and commands specific to the included example.
+
+- **[Neat Minimal](palette-image-builder-neat-minimal.md):** download the CI-built image with Neat/PyNeat, sima-cli, and Sentinel, then update a compatible DevKit.
 
 ## 1. Copy the example into a project
 
@@ -41,7 +49,7 @@ your computer; each `pib` command starts the container automatically.
 pib keys init --cn 'My Company Development'
 ```
 
-This creates a CA, an SWU signing certificate and private key, and the signing
+This creates a CA (certificate authority), an SWU (software update package) signing certificate and private key, and the signing
 identity for your custom Debian packages. Move `keys/ca.key` to a secure location
 outside the project after setup. Keep the same CA when updating existing boards.
 Use your organization's production signing process for shipping images.
@@ -57,7 +65,7 @@ pib verify-debs
 ```
 
 The application is a shell script, so the package uses architecture `all`. A
-compiled Modalix application must be built for `arm64`, normally using the SDK.
+compiled Modalix application must be built for `arm64`, normally using the SDK (software development kit).
 PIB accepts ARM64 or architecture-independent packages; it does not cross-compile
 application source code.
 
@@ -95,7 +103,7 @@ boards enforce the image's no-downgrade policy.
 
 ## 5. Build, sign, and verify the image
 
-Before building, complete [Configure board login](palette-image-builder.md#4-configure-board-login). Set `PIB_CREDENTIALS` in this shell if you need UART/console password login; otherwise both passwords remain locked in a fresh image. Creating the signing identity above does not set login passwords.
+Before building, complete [Configure board login](palette-image-builder.md#4-configure-board-login). Set `PIB_CREDENTIALS` in this shell if you need UART (universal asynchronous receiver/transmitter)/console password login; otherwise both passwords remain locked in a fresh image. Creating the signing identity above does not set login passwords.
 
 ```bash
 pib build --sign --supplier 'My Company'
@@ -148,3 +156,17 @@ the contents of `/etc/pib-example.conf`. The build marker contains
 CI checks the sample's packaged files, configuration, service enablement, build
 marker, and signed SWU payload on both builder architectures. These board-side
 checks additionally confirm startup behavior on your hardware.
+
+## Update a DevKit with your custom SWU
+
+Run these commands on your computer, from the PIB project directory. Use a current sima-cli with `--signing-cert` support and SSH access as `sima` with sudo to a compatible Modalix eLxr DevKit. Set the board address and the exact signed SWU filename from `out/`:
+
+```bash
+BOARD=192.0.2.10
+SWU=out/your-image.swu
+pib verify "$SWU"
+sima-cli update --ip "$BOARD" "$SWU" --signing-cert keys/ca.crt --dryrun
+sima-cli update --ip "$BOARD" "$SWU" --signing-cert keys/ca.crt --reboot
+```
+
+`--dryrun` previews the update. The second command installs the signed SWU using this project’s CA and reboots after successful installation. Keep the same CA for later custom images and increase `version` in `image.yaml`. The update writes the inactive slot; existing overlay settings, including login configuration, can persist. See the [update reference](palette-image-builder-reference.md#installing-an-swu) for manual installation and initial CA provisioning. Use the platform provisioning procedure for a blank or incompatible device; a `.swu` is not a raw disk image.

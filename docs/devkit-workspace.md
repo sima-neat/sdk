@@ -41,6 +41,20 @@ git config --global --add safe.directory /workspace/project
 
 This is optional for Git operations; NFS mounting and SDK pairing do not require it.
 
+For a control-plane `devices.sdk.connect` connection (including Arthas),
+Kerrigan may already have mounted the workspace. Setup reuses it only when a
+root-owned, non-writable-by-group/others regular `/etc/fstab` contains a
+`# kerrigan-sdk:<id>` marker immediately followed by the expected source and
+`/workspace` NFS entry, and the actual NFS/NFS4 mount matches. It accesses the
+path with a bounded probe to activate `x-systemd.automount` before inspecting
+the NFS entry, allowing stacked autofs and NFS mounts. It does not read the
+root-only connection journal, unmount the share, or change sudo permissions.
+
+CloudEx mounts have no matching control-plane marker and continue through the
+existing helper. Missing or mismatched mounts also use that helper. Unsafe
+fstab permissions, unreadable metadata, failed mount inspection, or a timed-out
+workspace probe stop pairing without an unmanaged fallback.
+
 The helper must support `/workspace`, and the CloudEx session must permit the
 export. An unusable helper, rejected export or SSH failure stops setup with an
 error. Ask the Kerrigan administrator to update or repair the helper if necessary.
@@ -58,9 +72,12 @@ set Git `safe.directory`. This flow requires root or general passwordless sudo.
 
 ## NEAT Framework Sync
 
-For a Kerrigan-managed DevKit with the NFS helper, Neat/PyNeat are supplied by the
-Kerrigan device bundle. Pairing skips SDK package synchronization; ask the
-administrator to update the bundle when a different Neat version is needed.
+For a Kerrigan-managed DevKit with the NFS helper, pairing leaves Neat/PyNeat
+provisioning to Kerrigan's device bundle and skips SDK package synchronization. Mount reuse
+does not establish that the packages are present or compatible. Check the
+installed Neat/PyNeat versions and operation when validating an Arthas or
+CloudEx environment. Missing or incompatible packages require a separate
+Kerrigan/Arthas provisioning issue; this mount-reuse path does not install them.
 
 For other DevKits, `devkit.sh` compares the SDK NEAT framework package versions cached under:
 

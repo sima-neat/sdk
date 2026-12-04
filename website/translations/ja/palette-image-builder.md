@@ -1,6 +1,6 @@
 # カスタムイメージの作成フロー
 
-Palette SDK の補完ツールである Palette Image Builder（PIB）を使って、ソフトウェアとシステム設定から Modalix 用のカスタム eLxr イメージを作成します。このページは全体の流れを説明します。パッケージ、サービス、オーバーレイを実際に作る手順は[イメージの例](palette-image-builder-example.md)をご覧ください。
+Palette SDK (software development kit) の補完ツールである Palette Image Builder（PIB (Palette Image Builder)）を使って、ソフトウェアとシステム設定から Modalix 用のカスタム eLxr イメージを作成します。このページは全体の流れを説明します。パッケージ、サービス、オーバーレイを実際に作る手順は[イメージの例](palette-image-builder-example.md)をご覧ください。
 
 ## PIB をインストールする
 
@@ -34,7 +34,7 @@ cd my-image
 | `overlay/` | ルートファイルシステムにコピーする設定などのファイル |
 | `hooks/` | サービス有効化など、パッケージインストール後の処理 |
 
-Palette SDK でアプリケーションをビルドし、モデルをコンパイルした後、ターゲットに必要なファイルをパッケージ化します。PIB はパッケージを組み立てるツールであり、アプリケーションソースはコンパイルしません。各コンポーネントの役割は [Palette SDK システムスタック](sdk-architecture.md)をご覧ください。
+Palette SDK でアプリケーションをビルドし、モデルをコンパイルした後、ターゲットに必要なファイルをパッケージ化します。PIB はパッケージを組み立てるツールであり、アプリケーションソースはコンパイルしません。各コンポーネントの役割は [Palette SDK システムスタック](sdk-architecture.md)をご覧ください。ただし、カーネルは例外です。`pib package` が SiMa の公開ソースまたは独自のソースからカーネルをビルドし、カーネルパッケージとして `custom-debs/` に出力します。[カーネルのビルド](palette-image-builder-kernel.md)を参照してください。
 
 `image.yaml` には `.deb` ファイル名ではなく Debian パッケージ名を指定します。ファイルにはオーバーレイ、インストール後の変更にはフックを使います。パッケージ、カーネル、フックの詳細な規則は[カスタマイズのリファレンス](palette-image-builder-reference.md#customization)にあります。
 
@@ -47,11 +47,17 @@ pib keys init --cn 'My Company Development'
 ```
 
 
-設定後は CA 秘密鍵をオフラインで保管します。既存ボードの更新には同じ CA を維持し、出荷用イメージには組織の本番署名プロセスを使用してください。外部鍵、更新、ビルドと署名の分離については[署名のリファレンス](palette-image-builder-reference.md#signing)を参照してください。
+設定後は CA (certificate authority) 秘密鍵をオフラインで保管します。既存ボードの更新には同じ CA を維持し、出荷用イメージには組織の本番署名プロセスを使用してください。外部鍵、更新、ビルドと署名の分離については[署名のリファレンス](palette-image-builder-reference.md#signing)を参照してください。
 
 ## 4. ボードのログインを設定する
 
-**UART／コンソールのパスワードログインには、ビルド前に `PIB_CREDENTIALS` を設定してください。** 署名鍵の生成ではログインパスワードは設定されません。このファイルがなければ、新規イメージの `root` と `sima` のパスワードはロックされ、SSH 鍵で接続できてもコンソールのパスワードログインは失敗します。
+:::warning 開発時のみのアクセス
+
+以下のパスワードおよび SSH アクセスの例は開発用です。本番用イメージには、ボードへのローカルまたはリモートアクセスに使う共通のパスワードや共通の SSH 認証用公開鍵を組み込まないでください。本番では、製品側から信頼できるサービスへの認証済み接続を開始し、そのサービスで適用するアクセス制御を通じてデバイスを管理する設計にしてください。
+
+:::
+
+**UART (universal asynchronous receiver/transmitter)／コンソールのパスワードログインには、ビルド前に `PIB_CREDENTIALS` を設定してください。** 署名鍵の生成ではログインパスワードは設定されません。このファイルがなければ、新規イメージの `root` と `sima` のパスワードはロックされ、SSH (Secure Shell) 鍵で接続できてもコンソールのパスワードログインは失敗します。
 
 プロジェクト内から、ホストの OpenSSL でパスワードハッシュを含む保護されたファイルを作ります。最初に `root`、次に `sima` のパスワードを入力して確認します。
 
@@ -80,14 +86,14 @@ pib verify
 ```
 
 
-ビルドは新しいルートファイルシステムを作成し、プロジェクトの入力を適用し、デプロイ用成果物を生成して SWU を署名・検証します。成果物、パッケージマニフェスト、SBOM、チェックサムは `out/` に出力されます。
+ビルドは新しいルートファイルシステムを作成し、プロジェクトの入力を適用し、デプロイ用成果物を生成して SWU (software update package) を署名・検証します。成果物、パッケージマニフェスト、SBOM (software bill of materials)、チェックサムは `out/` に出力されます。
 
 ## 6. デプロイして保守する
 
 | 成果物 | デプロイ用途 |
 |---|---|
 | 署名済み `.swu` | 稼働中のボードの更新 |
-| `.img.gz` | ディスクの初期プロビジョニングや復旧 |
+| [`.img.gz`](palette-image-builder-flashing.md) | ディスクの初期プロビジョニングや復旧 |
 
 デプロイ前にボードへのアクセスと CA の信頼を設定します。[ボードへのアクセス](palette-image-builder-reference.md#board-access)と [SWU のインストール](palette-image-builder-reference.md#installing-an-swu)に従ってください。ビルド成功だけではボードの変更や動作確認は行われません。
 
@@ -99,3 +105,7 @@ pib verify
 
 - [イメージの例](palette-image-builder-example.md)：同梱のアプリケーションパッケージ、設定、サービスを手順に沿って作成します。
 - [Palette Image Builder リファレンス](palette-image-builder-reference.md)：コマンド、カスタマイズ規則、署名、トラブルシューティング、ボード操作。
+
+## CI サンプルイメージのダウンロード
+
+実用的な Neat 開発イメージの取得、検証、**DevKit 内での更新**は [Neat Minimal](palette-image-builder-neat-minimal.md)を参照してください。開発用ログインと、本番での SSH 無効化・更新 CA の設定も説明します。

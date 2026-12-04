@@ -42,9 +42,15 @@ export default function Home() {
             <Link to="/guides/pib/">{text.pibLink} <span aria-hidden="true">→</span></Link>
           </article>
           <article>
+            <h3><ImageBuilderIcon className="sdk-path-icon" aria-hidden="true" focusable="false" /><span>{text.kernelTitle}</span></h3>
+            <p>{text.kernelDescription}</p>
+            <Link to="/guides/pib-kernel/">{text.kernelLink}</Link>
+          </article>
+          <article>
             <h3><ExampleImageIcon className="sdk-path-icon" aria-hidden="true" focusable="false" /><span>{text.exampleTitle}</span></h3>
             <p>{text.exampleDescription}</p>
             <Link to="/guides/pib-example/">{text.exampleLink} <span aria-hidden="true">→</span></Link>
+            <ul className="sdk-example-links"><li><Link to="/guides/neat-minimal/">Neat Minimal</Link></li></ul>
           </article>
         </section>
         <section className="sdk-workflow" aria-labelledby="workflow-title">

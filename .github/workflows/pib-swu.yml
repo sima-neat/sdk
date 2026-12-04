@@ -1,0 +1,215 @@
+name: Build Neat minimal SWU image
+
+on:
+  workflow_call:
+    inputs:
+      image_resource:
+        description: "Immutable ghcr: PIB container digest built for this source commit."
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      image_resource:
+        description: "Immutable ghcr: PIB container digest built for the selected ref."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pib-swu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cache-config:
+    uses: sima-neat/.github/.github/workflows/vulcan-resolve-config.yml@74e93df9c30d330447bd870deeceaa1585415261
+    with:
+      vulcan_env: ${{ vars.VULCAN_ENV || 'production' }}
+    permissions:
+      contents: read
+      id-token: write
+
+  qualify:
+    name: Qualify neat-minimal on aarch64
+    needs: cache-config
+    environment: ${{ vars.VULCAN_ENV || 'production' }}
+    runs-on: [self-hosted, linux, arm64, "vulcan-${{ vars.VULCAN_ENV || 'production' }}", ubuntu, default]
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    env:
+      PIB_EXAMPLE: neat-minimal
+      PIB_SMOKE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-aarch64-neat-minimal
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check native image-build host
+        env:
+          EXPECTED_ARCH: arm64
+        run: |
+          test "$(dpkg --print-architecture)" = "$EXPECTED_ARCH"
+          docker version
+          df -h
+          echo "PIB_TEST_OUTPUT=$RUNNER_TEMP/pib-swu" >> "$GITHUB_ENV"
+          echo "PIB_DEB_CACHE=$RUNNER_TEMP/pib-debs" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull the exact published PIB container
+        env:
+          IMAGE_RESOURCE: ${{ inputs.image_resource }}
+        run: |
+          set -euo pipefail
+          image="$(python3 palette-image-builder/ci/builder_image.py --owner "$GITHUB_REPOSITORY_OWNER" "$IMAGE_RESOURCE")"
+          docker pull "$image"
+          revision="$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+          [[ "$revision" == "$GITHUB_SHA" ]] || { echo 'PIB container revision does not match source commit' >&2; exit 1; }
+          # Add only the example's Platform 3.0.1 configuration; reuse the
+          # published builder engine and dependencies without rebuilding them.
+          docker build --build-arg "PIB_BASE_IMAGE=$image" \
+            -f palette-image-builder/examples/neat-minimal/Dockerfile \
+            -t palette-image-builder:neat-ci palette-image-builder
+          image=palette-image-builder:neat-ci
+          # Fail before compiling a kernel if image/package platform selection
+          # did not run while deriving the example container.
+          docker run --rm --network none --entrypoint python3 "$image" -c \
+            'import json; from pathlib import Path; expected=json.loads(Path("/usr/share/pib/examples/neat-minimal/versions.json").read_text())["platform"]; assert Path("/etc/pib-release").read_text().strip() == expected; assert json.loads(Path("/usr/share/pib/sbp/sources.json").read_text())["release"] == expected'
+          echo "PIB_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Configure S3 build-cache credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ needs.cache-config.outputs.artifact_publisher_role_arn }}
+          aws-region: ${{ needs.cache-config.outputs.aws_region }}
+          unset-current-credentials: true
+      - name: Restore kernel source and compiler cache from S3
+        env:
+          CACHE_BUCKET: ${{ needs.cache-config.outputs.artifact_bucket }}
+          CACHE_NAMESPACE: ${{ needs.cache-config.outputs.artifact_namespace }}
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/pib-kernel-cache"
+          mkdir -p "$cache"
+          docker run --rm --entrypoint bash "$PIB_IMAGE" -ceu 'gcc --version; ccache --version; dpkg-query -W gcc gcc-14 binutils libc6-dev' > "$cache/identity"
+          cat palette-image-builder/deps/artifacts.json palette-image-builder/sbp/sources.json palette-image-builder/sbp/setup.sh palette-image-builder/pib/pib/sbp.py >> "$cache/identity"
+          echo "PIB_S3_CACHE=$cache" >> "$GITHUB_ENV"
+          python3 palette-image-builder/ci/kernel_cache.py restore \
+            --root "$cache" --recipe palette-image-builder/examples/neat-minimal/kernel.json \
+            --identity "$cache/identity" --bucket "$CACHE_BUCKET" \
+            --namespace "$CACHE_NAMESPACE" --ref "$GITHUB_REF"
+      - name: Restore verified Debian downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pib-debs
+          key: pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-lookup
+          restore-keys: |
+            pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-
+            pib-debs-v3-aarch64-neat-minimal-
+            pib-debs-v2-aarch64-
+      - name: Build, sign, verify and inspect the SWU
+        run: |
+          set -o pipefail
+          palette-image-builder/tests/smoke.sh 2>&1 | tee "${RUNNER_TEMP}/pib-swu.log"
+      - name: Stage Neat SWU, disk image and matching public CA
+        run: |
+          mkdir -p "${RUNNER_TEMP}/pib-swu-package"
+          docker run --rm --entrypoint python3 \
+            -v "${PIB_TEST_OUTPUT}/workspace:/workspace:ro" \
+            -v "$PWD/palette-image-builder/ci:/ci:ro" \
+            -v "${RUNNER_TEMP}/pib-swu-package:/publish" \
+            "$PIB_IMAGE" /ci/prepare_swu_package.py \
+            --workspace /workspace --output-dir /publish --source-sha "$GITHUB_SHA"
+      - name: Discard generated signing identities
+        if: always()
+        run: |
+          if [[ -f palette-image-builder/ci/cleanup-signing-material.sh ]]; then
+            bash palette-image-builder/ci/cleanup-signing-material.sh \
+              --owner "$PIB_SMOKE_OWNER" "$PIB_TEST_OUTPUT"
+          fi
+      - name: Publish Neat image package directly to Vulcan
+        uses: sima-neat/.github/actions/vulcan-publish-artifacts@main
+        # Resolve vars in the workflow; composites receive them through env.
+        env:
+          VULCAN_ARTIFACT_BUCKET: ${{ vars.VULCAN_ARTIFACT_BUCKET }}
+          VULCAN_ARTIFACT_PUBLISHER_ROLE_ARN: ${{ vars.VULCAN_ARTIFACT_PUBLISHER_ROLE_ARN }}
+          VULCAN_ARTIFACT_KMS_KEY_ID: ${{ vars.VULCAN_ARTIFACT_KMS_KEY_ID }}
+          VULCAN_ARTIFACT_CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.VULCAN_ARTIFACT_CLOUDFRONT_DISTRIBUTION_ID }}
+          VULCAN_ARTIFACT_BASE_URL: ${{ vars.VULCAN_ARTIFACT_BASE_URL }}
+          VULCAN_CONFIG_S3_URI: ${{ vars.VULCAN_CONFIG_S3_URI }}
+          VULCAN_CONFIG_READER_ROLE_ARN: ${{ vars.VULCAN_CONFIG_READER_ROLE_ARN }}
+          VULCAN_DEV_AWS_ACCOUNT_ID: ${{ vars.VULCAN_DEV_AWS_ACCOUNT_ID }}
+          VULCAN_STAGING_AWS_ACCOUNT_ID: ${{ vars.VULCAN_STAGING_AWS_ACCOUNT_ID }}
+          VULCAN_PRODUCTION_AWS_ACCOUNT_ID: ${{ vars.VULCAN_PRODUCTION_AWS_ACCOUNT_ID }}
+        with:
+          aws_region: us-west-2
+          environment_name: ${{ vars.VULCAN_ENV || 'production' }}
+          local_path: ${{ runner.temp }}/pib-swu-package
+          artifact_folder: neat-minimal
+          artifact_glob: "**/*"
+          min_artifact_count: 12
+      - name: Save qualified kernel source and compiler cache to S3
+        env:
+          CACHE_BUCKET: ${{ needs.cache-config.outputs.artifact_bucket }}
+          CACHE_NAMESPACE: ${{ needs.cache-config.outputs.artifact_namespace }}
+          CACHE_KMS_KEY: ${{ needs.cache-config.outputs.artifact_kms_key_id }}
+        run: |
+          python3 palette-image-builder/ci/kernel_cache.py save \
+            --root "$PIB_S3_CACHE" --recipe palette-image-builder/examples/neat-minimal/kernel.json \
+            --identity "$PIB_S3_CACHE/identity" --bucket "$CACHE_BUCKET" \
+            --namespace "$CACHE_NAMESPACE" --ref "$GITHUB_REF" --kms-key "$CACHE_KMS_KEY"
+      - name: Identify qualified package-cache contents
+        id: deb-cache-content
+        env:
+          CACHE_DIR: ${{ runner.temp }}/pib-debs
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib
+          import os
+          from pathlib import Path
+          cache = Path(os.environ['CACHE_DIR'])
+          digest = hashlib.sha256()
+          for path in sorted(cache.glob('*.deb')):
+              digest.update(path.name.encode())
+              with path.open('rb') as stream:
+                  digest.update(hashlib.file_digest(stream, 'sha256').digest())
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'digest={digest.hexdigest()}\n')
+          PYTHON
+      - name: Save qualified package-cache contents
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pib-debs
+          key: pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-${{ steps.deb-cache-content.outputs.digest }}
+      - name: Report authenticated package-cache use
+        if: always()
+        env:
+          MMDEBSTRAP_LOG: ${{ runner.temp }}/pib-swu/workspace/configs/images/mmdebstrap.log
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          log = Path(os.environ['MMDEBSTRAP_LOG'])
+          lines = [line for line in log.read_text().splitlines() if line.startswith('pib: Debian cache ')] if log.exists() else []
+          print('\n'.join(lines) or 'No package-cache report was produced.')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+              output.write('\n### Verified Debian download cache\n\n```text\n' + '\n'.join(lines) + '\n```\n')
+          PY
+      - name: Upload image qualification logs and metadata
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pib-swu-qualification-aarch64-neat-minimal
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/pib-swu.log
+            ${{ runner.temp }}/pib-swu/workspace/configs/images/mmdebstrap.log
+            ${{ runner.temp }}/pib-kernel-cache/restore.json
+            ${{ runner.temp }}/pib-kernel-cache/save.json
+            ${{ runner.temp }}/pib-kernel-cache/statistics.json
+            ${{ runner.temp }}/pib-swu/workspace/image.yaml
+            ${{ runner.temp }}/pib-swu/workspace/out/*.manifest.json
+            ${{ runner.temp }}/pib-swu/workspace/out/*.cdx.json
+            ${{ runner.temp }}/pib-swu/workspace/out/SHA256SUMS

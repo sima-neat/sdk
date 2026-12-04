@@ -6,7 +6,7 @@ tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 export TEST_NFS_STATE="$tmpdir/state" TEST_NFS_CALLS="$tmpdir/calls"
 export TEST_GIT_CALLS="$tmpdir/git-calls"
-export TEST_HELPER_PATH=/workspace TEST_PROBE=0 TEST_MOUNT_FAIL=0
+export TEST_HELPER_PATH=/workspace TEST_PROBE=0 TEST_MOUNT_FAIL=0 TEST_REUSE_RESULT=10
 # Execute the actual remote shell program, replacing only SSH and privileged IO.
 timeout() { shift 2; "$@"; }
 ssh() {
@@ -49,6 +49,16 @@ PY
     *) return 97 ;;
   esac
 }
+# The checker itself is exercised with filesystem/process fixtures in Python.
+# Here drive its return contract while executing the production remote shell.
+python3() {
+  if [[ "$#" == 2 && "$1" == - && "$2" == *:* ]]; then
+    cat > /dev/null
+    return "$TEST_REUSE_RESULT"
+  fi
+  command python3 "$@"
+}
+export -f python3
 # Git is optional to pairing. Fail if the remote mount path tries to read or
 # change the user's Git configuration, including broad safe.directory entries.
 git() { printf '%s\n' "$*" >> "$TEST_GIT_CALLS"; return 93; }
@@ -144,4 +154,16 @@ rc=0
 [[ $rc != 0 ]]
 [[ ! -e "${TEST_NFS_STATE}.sudo" && ! -e "${TEST_NFS_STATE}.neat" && ! -e "${TEST_NFS_STATE}.unmanaged" ]]
 [[ ! -e "$TEST_GIT_CALLS" ]] || { echo 'Managed pairing changed Git trust configuration' >&2; exit 1; }
-echo 'Kerrigan managed and unmanaged pairing tests passed'
+
+# Reuse returns before any helper status/mount operation. Inspection errors also
+# stop here; they cannot become permission to invoke an unmanaged fallback.
+rm -f "$TEST_NFS_CALLS"
+TEST_REUSE_RESULT=0 TEST_MOUNT_FAIL=1
+mount_kerrigan_sdk_workspace sima example 22 10.77.0.1 /opt/sima/workspace 4
+[[ ! -s "$TEST_NFS_CALLS" ]]
+TEST_REUSE_RESULT=73
+rc=0
+mount_kerrigan_sdk_workspace sima example 22 10.77.0.1 /opt/sima/workspace 4 || rc=$?
+[[ "$rc" == 73 && ! -s "$TEST_NFS_CALLS" ]]
+TEST_REUSE_RESULT=10
+echo 'Kerrigan managed, control-plane and unmanaged pairing tests passed'

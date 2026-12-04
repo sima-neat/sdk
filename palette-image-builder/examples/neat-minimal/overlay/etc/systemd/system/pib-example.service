@@ -1,0 +1,11 @@
+[Unit]
+Description=Neat minimal runtime summary
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pib-neat-minimal
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
