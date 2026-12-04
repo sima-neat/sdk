@@ -295,7 +295,7 @@ jobs:
       contents: read
       actions: write
       id-token: write
-    uses: sima-neat/.github/.github/workflows/vulcan-publish-artifacts.yml@f0f58fb365725fa28c6615adacfc4d2aa5c783fd
+    uses: sima-neat/.github/.github/workflows/vulcan-publish-artifacts.yml@main
     with:
       aws_region: us-west-2
       environment_name: ${{ vars.VULCAN_ENV || 'production' }}
