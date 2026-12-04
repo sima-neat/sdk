@@ -157,11 +157,11 @@ physical boot, module loading, inference, telemetry, or VPN traffic on a DevKit.
 
 The default `sdk/neat-minimal` metadata downloads the signed SWU for updates.
 Use `-t img` on a host to select `metadata-img.json` and download the compressed
-disk image for initial eMMC flashing, choosing a successful sample-build commit:
+disk image for initial eMMC flashing:
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> -t img \
-  --download-only --install-dir neat-minimal-img
+sima-cli neat download sdk/neat-minimal -t img \
+  --install-dir neat-minimal-img
 cd neat-minimal-img
 shasum -a 256 -c SHA256SUMS-img
 ```

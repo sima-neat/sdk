@@ -300,6 +300,12 @@ steps for encryption; `build --sign` uses the normal unencrypted signing path.
 
 ## Board access
 
+:::warning Development access only
+
+The password and SSH access examples below are for development. Do not ship production images with shared passwords or shared authorized SSH keys for local or remote board access. For production, design the product to initiate authenticated connections to trusted services and manage the device through access controls enforced by those services.
+
+:::
+
 For a fresh flash, configure credentials or an authorized SSH (Secure Shell) key before building.
 To provide root and sima password hashes, create a protected credentials file
 outside the project and name it through `PIB_CREDENTIALS`:

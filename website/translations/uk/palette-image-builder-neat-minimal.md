@@ -12,10 +12,10 @@ Neat Minimal — компактний еталонний образ для на�
 
 Завантаження й оновлення виконуйте **на DevKit** через локальну консоль або авторизований агент оновлення. Комп’ютер і SSH (Secure Shell) не потрібні. Пристрій має вже працювати на сумісному Modalix eLxr та мати sima-cli. Для порожньої або несумісної плати потрібна процедура початкової підготовки платформи.
 
-Зразки образів публікуються після контейнера PIB, тому для останнього коміту SDK зразка ще може не бути. Виберіть повний SHA коміту з успішного завдання **Sample SWU images** та замініть ним `<commit>` нижче.
+Ці команди завантажують найновіший образ Neat Minimal, який успішно пройшов перевірку та був опублікований із `main`.
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
+sima-cli neat download sdk/neat-minimal --install-dir neat-minimal
 ```
 
 ## Перевірка та встановлення на DevKit
@@ -52,11 +52,11 @@ systemctl is-active simaai-sentinel
 
 ## Завантаження дискового образу на хості
 
-Для початкового прошивання eMMC завантажте стиснутий дисковий образ на хост із `-t img`. Виберіть коміт, для якого завдання Sample SWU images завершилося успішно. Цей параметр вибирає `metadata-img.json`; типовий пакет і далі завантажує SWU. Команди нижче перевіряють набір ресурсів дискового образу в Ubuntu або macOS.
+Для початкового прошивання eMMC завантажте стиснутий дисковий образ на хост із `-t img`. Цей параметр вибирає `metadata-img.json`; типовий пакет і далі завантажує SWU. Команди нижче перевіряють набір ресурсів дискового образу в Ubuntu або macOS.
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> -t img \
-  --download-only --install-dir neat-minimal-img
+sima-cli neat download sdk/neat-minimal -t img \
+  --install-dir neat-minimal-img
 cd neat-minimal-img
 shasum -a 256 -c SHA256SUMS-img
 ```

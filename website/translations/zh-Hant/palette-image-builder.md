@@ -51,6 +51,12 @@ pib keys init --cn 'My Company Development'
 
 ## 4. 設定板卡登入
 
+:::warning 僅供開發使用的存取方式
+
+下方的密碼與 SSH 存取範例僅供開發使用。正式產品映像不應包含供開發板本機或遠端存取使用的共用密碼或共用 SSH 授權公開金鑰。正式產品應設計為由產品主動向受信任的服務建立經過身分驗證的連線，再透過這些服務實施的存取控制來管理裝置。
+
+:::
+
 **若要使用 UART (universal asynchronous receiver/transmitter)／主控台密碼登入，請在建置前設定 `PIB_CREDENTIALS`。** 建立簽署金鑰不會設定登入密碼。若未提供此檔案，新映像的 `root` 與 `sima` 密碼都會鎖定，因此即使 SSH (Secure Shell) 金鑰存取正常，主控台密碼登入仍會失敗。
 
 在專案目錄中使用主機的 OpenSSL，產生含有密碼雜湊的受保護檔案。先輸入並確認 `root` 密碼，再輸入並確認 `sima` 密碼：

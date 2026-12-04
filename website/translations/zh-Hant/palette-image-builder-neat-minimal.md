@@ -12,10 +12,10 @@ Neat Minimal 既是自訂 Modalix 系統的精簡參考映像，也是可直接�
 
 下載與更新命令應透過本機主控台或授權更新代理程式在 **DevKit 上**執行，不需要主機電腦或 SSH (Secure Shell)。裝置需已執行相容 Modalix eLxr 並具備 sima-cli。空白或不相容開發板需使用平台初始佈建程序。
 
-範例映像會在 PIB 容器之後發布，因此最新 SDK 提交可能尚無範例映像。請從成功的 **Sample SWU images** 工作選取完整提交 SHA，並取代下方的 `<commit>`。
+以下指令會下載從 `main` 發布且已成功通過驗證的最新 Neat Minimal 映像。
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
+sima-cli neat download sdk/neat-minimal --install-dir neat-minimal
 ```
 
 ## 在 DevKit 上驗證並安裝
@@ -52,11 +52,11 @@ systemctl is-active simaai-sentinel
 
 ## 在主機下載磁碟映像檔
 
-首次燒錄 eMMC 時，請在主機使用 `-t img` 下載壓縮磁碟映像檔。選擇 Sample SWU images 工作已成功的提交。此選項會選用 `metadata-img.json`；預設套件仍會下載 SWU。下方指令可在 Ubuntu 或 macOS 驗證磁碟映像檔的整組資源。
+首次燒錄 eMMC 時，請在主機使用 `-t img` 下載壓縮磁碟映像檔。此選項會選用 `metadata-img.json`；預設套件仍會下載 SWU。下方指令可在 Ubuntu 或 macOS 驗證磁碟映像檔的整組資源。
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> -t img \
-  --download-only --install-dir neat-minimal-img
+sima-cli neat download sdk/neat-minimal -t img \
+  --install-dir neat-minimal-img
 cd neat-minimal-img
 shasum -a 256 -c SHA256SUMS-img
 ```

@@ -12,10 +12,10 @@ WireGuard カーネルモジュール（`wireguard.ko`）とユーザー空間�
 
 取得と更新は **DevKit 上**のローカルコンソールまたは認可された更新エージェントから実行します。ホストや SSH (Secure Shell) は不要です。互換 Modalix eLxr と sima-cli が必要です。空または非互換のボードはプラットフォームの初期プロビジョニング手順を使用します。
 
-サンプルイメージは PIB コンテナの後に公開されるため、最新 SDK コミットにはまだサンプルがない場合があります。成功した **Sample SWU images** ジョブの完全なコミット SHA を選び、以下の `<commit>` を置き換えてください。
+以下のコマンドは、`main` から公開された、検証に成功した最新の Neat Minimal イメージをダウンロードします。
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
+sima-cli neat download sdk/neat-minimal --install-dir neat-minimal
 ```
 
 ## DevKit 上で検証してインストールする
@@ -52,11 +52,11 @@ systemctl is-active simaai-sentinel
 
 ## ホストでディスクイメージをダウンロードする
 
-eMMC の初回書き込みには、ホストで `-t img` を指定し、圧縮ディスクイメージをダウンロードします。Sample SWU images ジョブが成功したコミットを選びます。これにより `metadata-img.json` が選択され、既定のパッケージは引き続き SWU をダウンロードします。以下は Ubuntu または macOS でディスクイメージのリソース一式を検証するコマンドです。
+eMMC の初回書き込みには、ホストで `-t img` を指定し、圧縮ディスクイメージをダウンロードします。これにより `metadata-img.json` が選択され、既定のパッケージは引き続き SWU をダウンロードします。以下は Ubuntu または macOS でディスクイメージのリソース一式を検証するコマンドです。
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> -t img \
-  --download-only --install-dir neat-minimal-img
+sima-cli neat download sdk/neat-minimal -t img \
+  --install-dir neat-minimal-img
 cd neat-minimal-img
 shasum -a 256 -c SHA256SUMS-img
 ```

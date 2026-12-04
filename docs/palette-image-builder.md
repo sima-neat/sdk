@@ -72,6 +72,12 @@ for external keys, renewal, and separate build/sign workflows.
 
 ## 4. Configure board login
 
+:::warning Development access only
+
+The password and SSH access examples below are for development. Do not ship production images with shared passwords or shared authorized SSH keys for local or remote board access. For production, design the product to initiate authenticated connections to trusted services and manage the device through access controls enforced by those services.
+
+:::
+
 **For UART (universal asynchronous receiver/transmitter)/console password login, set `PIB_CREDENTIALS` before building.** Signing-key creation does not set login passwords. Without this file, a fresh image leaves both `root` and `sima` passwords locked, so console password login fails even if SSH (Secure Shell) key access works.
 
 From the project directory, use OpenSSL on the host to generate a protected file containing password hashes. Enter and confirm a password for `root`, then for `sima`:

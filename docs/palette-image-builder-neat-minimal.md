@@ -12,10 +12,10 @@ This minimal eLxr image targets Platform 3.0.1 and includes Neat/PyNeat 0.6.2, s
 
 Run the download and update commands **on the DevKit**, using its local console or an authorized on-device update agent. A host computer and SSH (Secure Shell) are not required for this update flow. The device must already run a compatible Modalix eLxr image and have sima-cli available. Initial provisioning of a blank or incompatible board uses the platform provisioning procedure.
 
-Sample images are published after the PIB container, so the latest SDK commit may not yet have a sample image. Choose the full commit SHA from a successful **Sample SWU images** job and replace `<commit>` below.
+These commands download the latest successfully qualified Neat Minimal image published from `main`.
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> --download-only --install-dir neat-minimal
+sima-cli neat download sdk/neat-minimal --install-dir neat-minimal
 ```
 
 ## Verify and install on the DevKit
@@ -52,11 +52,11 @@ Container artifact checks do not establish physical boot, inference, or update q
 
 ## Download the disk image on a host
 
-For initial eMMC flashing, use `-t img` to download the compressed disk image on your host. Select a commit whose Sample SWU images job has passed. This selects `metadata-img.json`; the default package continues to download the SWU. The commands below verify the disk-image resource set on Ubuntu or macOS.
+For initial eMMC flashing, use `-t img` to download the compressed disk image on your host. This selects `metadata-img.json`; the default package continues to download the SWU. The commands below verify the disk-image resource set on Ubuntu or macOS.
 
 ```bash
-sima-cli neat install sdk/neat-minimal@develop:<commit> -t img \
-  --download-only --install-dir neat-minimal-img
+sima-cli neat download sdk/neat-minimal -t img \
+  --install-dir neat-minimal-img
 cd neat-minimal-img
 shasum -a 256 -c SHA256SUMS-img
 ```
