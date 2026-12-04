@@ -5,9 +5,9 @@
 
 The unit tests run pib package against a stand-in for sbp, and check-sbp-start.py only starts
 the real one. This builds with the real one, as a user does: the launcher starts pib package,
-which runs the image's sbp (from the commit deps/artifacts.json pins) with the image's package
-configs, except that stand-ins (sbp-fixture/) replace the kernel, smifb and lttng-modules recipes.
-The stand-ins have the real recipes' shapes but build in seconds. The checks read what reaches
+which runs the image's sbp (elxr/pkgbuild) with the image's package configs (elxr/configs/packages),
+except that stand-ins (sbp-fixture/) replace the kernel, smifb and lttng-modules recipes. The
+stand-ins have the real recipes' shapes but build in seconds. The checks read what reaches
 custom-debs/:
 
 1. -p linux: sbp builds the kernel stand-in from PIB_KERNEL_SRC as it builds the kernel
@@ -54,7 +54,7 @@ OBJECT = f'lib/modules/{RELEASE}/extra/pib-fixture.o'  # what the smifb stand-in
 EM_AARCH64 = 183
 # sbp/setup.sh exports DEBFULLNAME, and the kernel's packaging takes it for its Maintainer
 BUILT_HERE = re.search(r'export DEBFULLNAME="([^"]+)"', (HERE.parent / 'sbp/setup.sh').read_text())[1]
-# The image's own sbp and package configs (deps/fetch-artifacts.py --sbp); stand-ins replace these
+# The image's own sbp and package configs (elxr/pkgbuild, elxr/configs/packages); stand-ins replace these
 SBP_SRC = '/usr/share/pib/sbp-src'
 STAND_INS = ('kernel', 'smifb', 'lttng-modules')
 CALL_TIMEOUT = 15 * 60  # seconds; a pib call here takes well under a minute
@@ -126,7 +126,7 @@ def build(launcher, image, volume, container, tmp):
     tree = tmp / 'sbp'
     tree.mkdir()
     r = subprocess.run(['docker', 'run', '--rm', '--entrypoint', 'tar', image, '-C', SBP_SRC, '-cf', '-',
-                        'SOURCE', 'pkgbuild', 'configs/packages'], capture_output=True)
+                        'pkgbuild', 'configs/packages'], capture_output=True)
     check(r.returncode == 0, f'cannot copy sbp and its package configs out of {image} ({SBP_SRC}): '
           f'{r.stderr.decode(errors="replace").strip()}')
     subprocess.run(['tar', '-C', str(tree), '-xf', '-'], input=r.stdout, check=True, capture_output=True)
@@ -137,7 +137,6 @@ def build(launcher, image, volume, container, tmp):
         shutil.rmtree(packages / d, ignore_errors=True)
         shutil.copytree(FIXTURE / 'configs/packages' / d, packages / d)
     (packages / 'kernel/populate_build.sh').write_bytes(populate)
-    print(f"sbp: the image's own, from {(tree / 'SOURCE').read_text().strip()}", flush=True)
     # the kernel stand-in: a checkout on the host, as users name their own (PIB_KERNEL_SRC)
     linux = tmp / 'linux'
     shutil.copytree(FIXTURE / 'src/linux', linux)

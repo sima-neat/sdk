@@ -17,11 +17,12 @@ manual builds without build metadata report `unknown-nogit`.
 
 - `Dockerfile`, `entrypoint.sh`, `host/pib`: container and host launcher.
 - `pib/`: container CLI and inherited regression suite.
-- Board templates, APT key, nginx configuration and helpers are fetched from the
-  exact upstream commit in `deps/artifacts.json` during the container build.
+- `elxr/`: board templates, APT key, nginx configuration, helpers, sbp and its
+  package configs.
 - `RELEASE`, `CODENAME`: platform release and package suite; independent of the CLI
   package version and the SDK repository's release/container tags.
-- `deps/`: hash-locked Python requirements and commit-pinned artifact URLs/checksums.
+- `deps/`: hash-locked Python requirements, and the Pasha and elxr-config URLs and
+  SHA256 values (`artifacts.json`) the image build downloads with `fetch-artifacts.py`.
 - `ci/image-config.py`: SDK-style GHCR repository/tag selection.
 - `examples/custom-image/`: sample image spec, application package, overlay and hook.
 - `sbp/`: the image's files for `pib package`, the opt-in kernel build (see below):
@@ -32,16 +33,12 @@ manual builds without build metadata report `unknown-nogit`.
   builds the stand-ins in `sbp-fixture/` with the image's sbp.
 - `tests/`: port regressions and full custom-SWU qualification.
 
-The source was imported from
-[SiMa-ai/swsoc-simaai-elxr-doc](https://github.com/SiMa-ai/swsoc-simaai-elxr-doc)
-at `3b3ee82d4a88fe6ad67834de83fe3db6ea9539e4`. `UPSTREAM` records provenance.
-Test workspaces, credentials, private keys, wheels, and binary archives are not
-committed. Standard Python dependencies are downloaded from PyPI with exact wheel
-hashes. SiMa Pasha and elxr-config are downloaded from the original public source
-repository at the commit `deps/artifacts.json` pins
-(`2be7d8300a21a18bfa0e7c06ebdfb3cf0df7b422`) and checked against recorded SHA256
-values. The eLxr base is selected by its pinned multi-platform OCI index. Do not
-update these dependencies from a floating branch.
+`UPSTREAM` records provenance.
+Test workspaces, credentials, private keys and binaries are not committed: the
+container build downloads SiMa Pasha and elxr-config from the commit-pinned URLs,
+with the SHA256 values, in `deps/artifacts.json`. Standard Python dependencies are downloaded from
+PyPI with exact wheel hashes. The eLxr base is selected by its pinned multi-platform
+OCI index. Do not update these dependencies from a floating branch.
 
 ## Build and test locally
 
@@ -157,20 +154,14 @@ only the kernel FIT key pair
 local repo and ccache live in the Docker volume `pib-package-<uid>`
 (`PIB_PACKAGE_VOLUME`).
 
-sbp and its package configs (`pkgbuild/` and `configs/packages/`) come from the
-same swsoc-simaai-elxr-doc commit as the image configs (`deps/artifacts.json`).
-When that commit carries both, the image build fetches them into
-`/usr/share/pib/sbp-src` and `pib package` uses them, printing the commit; a commit
-that carries only one of the two fails the image build. The image configs leave
-`configs/packages/` out, so `pib init` copies none of sbp's package configs into a
+sbp and its package configs (`elxr/pkgbuild/` and `elxr/configs/packages/`) sit
+next to the image configs in `elxr/`. The image build copies them into `/usr/share/pib/sbp-src` and `pib package` uses them. The image
+configs leave `configs/packages/` out, so `pib init` copies none of sbp's package configs into a
 workspace (configs given with `--configs`, `PIB_CONFIGS` or a `./configs` are
-copied whole). `PIB_PKGBUILD_SRC` names a checkout of swsoc-simaai-elxr-doc or
-SiMa.ai's swsoc-elxr to use instead of the image's while it is set, for example
+copied whole). `PIB_PKGBUILD_SRC` names a checkout with `pkgbuild/` and
+`configs/packages/` (such as SiMa.ai's swsoc-elxr) to use instead of the image's while it is set, for example
 to try a newer sbp without rebuilding the image; only those two directories are
 mounted, read-only. Unset it when you are done, or it keeps replacing the image's.
-The pinned commit carries both; an image built from a commit that carries neither
-(such as 3b3ee82, the pin before) makes `pib package` stop and ask for
-`PIB_PKGBUILD_SRC`.
 
 pib package takes the kernel's repository from `sbp/sources.json`, `--kernel-url`
 or `PIB_KERNEL_SRC`, never from the URL in the sbp tree's own kernel config
@@ -186,7 +177,7 @@ anything: a branch and its tip are read from the mirror, so refresh it first
 ```bash
 docker build -t palette-image-builder:local palette-image-builder
 export PIB_IMAGE=palette-image-builder:local
-# export PIB_PKGBUILD_SRC=~/swsoc-simaai-elxr-doc  # optional: another sbp or recipe than the image's
+# export PIB_PKGBUILD_SRC=~/swsoc-elxr  # optional: another sbp or recipe than the image's
 pib init --flavor palette my-image && cd my-image && pib keys init && pib keys fit
 pib doctor                    # on amd64, once per host boot: arm64 tools for the module builds
 pib package -p linux          # SiMa.ai's kernel: master of github.com/SiMa-ai/simaai-linux
@@ -215,8 +206,8 @@ suite. Portable installer tests run on Linux, macOS and Windows. The publish job
 combines the tested architecture digests into a multi-platform image.
 
 Each container build must also start `pib package --list` through the launcher; that runs the container
-set-up (`sbp/setup.sh`) and must list the packages with the image's own sbp, from
-the pinned commit (`ci/check-sbp-start.py`). With that sbp, `pib package` then builds
+set-up (`sbp/setup.sh`) and must list the packages with the image's own sbp
+(`ci/check-sbp-start.py`). With that sbp, `pib package` then builds
 stand-ins for the kernel and smifb, recipes shaped like the real ones and sources that
 build in seconds (`ci/check-sbp-build.py`, `ci/sbp-fixture/`), and the check reads what
 reaches `custom-debs/`: the kernel packages' numbering, a module built against the
@@ -283,14 +274,11 @@ with that branch's aliases.
 
 ## Updating platform inputs
 
-Update `RELEASE`, `CODENAME`, the Pasha artifact URL/hash in `deps/artifacts.json`,
-the upstream board-input commit and the `pib package` sources in `sbp/sources.json` (the kernel's branch, the lttng-modules pin) together. The upstream commit also gives the image its sbp and package configs, when it carries `pkgbuild/` and `configs/packages/`: `deps/fetch-artifacts.py --sbp` fetches those two (`SBP_PARTS`) into `/usr/share/pib/sbp-src` for `pib package`, so they are not in `upstream.paths`, the board inputs. The commit must carry both: `ci/check-sbp-start.py` fails CI for an image without them, or with an sbp from another commit. Update the pinned eLxr OCI index and elxr-config
-artifact as needed. Keep standard Python versions and wheel hashes in
-`deps/debsbom-requirements.txt`; record source commits in `UPSTREAM`. Update the `upstream` commit in the same
-lock for board templates, the public APT key, nginx configuration and helper
-scripts. The image
-build downloads and verifies these inputs before installation. Do not commit the
-downloaded binaries. Inspect dependency licenses/notices when changing versions.
+Update `RELEASE`, `CODENAME`, `elxr/`, the `pib package` sources in `sbp/sources.json`
+(the kernel's branch, the lttng-modules pin) and the Pasha and elxr-config URLs and SHA256
+values in `deps/artifacts.json` together. Update the pinned eLxr OCI index as needed. Keep standard Python versions and wheel hashes in
+`deps/debsbom-requirements.txt`. Inspect dependency licenses/notices when changing
+versions.
 
 APT packages are still resolved from signed live repositories during container
 and rootfs builds. The pinning/checksums here identify sources; they do not make

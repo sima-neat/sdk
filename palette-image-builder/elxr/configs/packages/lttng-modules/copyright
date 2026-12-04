@@ -1,0 +1,154 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: lttng-modules
+Upstream-Contact: lttng-dev mailing list <lttng-dev@lists.lttng.org>
+Source: https://git.lttng.org/lttng-modules.git (tag v2.14.7)
+Comment:
+ This package is built by SiMa.ai's sbp from upstream lttng-modules tag
+ v2.14.7 (commit 5f23d6ea07a1b965c9f805c1dd5aab0a213b455b). It installs only
+ the LTTng kernel modules (*.ko), which are compiled from upstream's src/ and
+ include/ trees, and this file.
+ .
+ The licence short names are those of copyright-format 1.0: GPL-2.0 (the same
+ as GPL-2), LGPL-2.1 and Expat. Upstream's files name the same licences with
+ the SPDX identifiers GPL-2.0-only, LGPL-2.1-only and MIT, and upstream ships
+ their texts as LICENSES/GPL-2.0-only.txt, LICENSES/LGPL-2.1-only.txt and
+ LICENSES/MIT.txt.
+ .
+ This file does not cover upstream's documentation (README.md, ChangeLog,
+ CodingStyle.md, doc/, extra_version/, include/instrumentation/events/README.md
+ and tools/syscalls/README.md; CC-BY-SA-4.0) or its system call tables
+ (tools/syscalls/*-syscalls and tools/syscalls/table-syscall-inout*.txt;
+ CC0-1.0). They are not compiled into the modules and this package does not
+ install them.
+
+Files: *
+Copyright: 2005 Jean-Hugues Deschenes <jean-hugues.deschenes@polymtl.ca>
+ 2005-2021 Mathieu Desnoyers <mathieu.desnoyers@efficios.com>
+ 2009 Steven Rostedt <rostedt@goodmis.org>
+ 2010-2024 EfficiOS Inc.
+ 2011 Avik Sil <avik.sil@linaro.org>
+ 2012-2013 Mentor Graphics Corp.
+ 2012 Ralf Baechle <ralf@linux-mips.org>
+ 2013 Paul Woegerer <paul_woegerer@mentor.com>
+ 2013 Yannick Brosseau <yannick.brosseau@gmail.com>
+ 2014 Francis Giraldeau <francis.giraldeau@gmail.com>
+ 2016-2022 Michael Jeanson <mjeanson@efficios.com>
+ 2016 Simon Marchi <simon.marchi@ericsson.com>
+ 2017, 2025 Philippe Proulx <pproulx@efficios.com>
+ 2018, 2020-2021 Francis Deslauriers <francis.deslauriers@efficios.com>
+ 2018 Julien Desfossez <jdesfossez@efficios.com>
+ 2019 Jonathan Rajotte-Julien <jonathan.rajotte-julien@efficios.com>
+ 2022 Pengutronix, Rouven Czerwinski <entwicklung@pengutronix.de>
+ 2024 Kienan Stewart <kstewart@efficios.com>
+License: GPL-2.0 or LGPL-2.1
+Comment:
+ Upstream's LICENSE: "The files contained within this package are licensed
+ under LGPL-2.1 / GPL-2.0 dual-license". The files carry
+ SPDX-License-Identifier: GPL-2.0-only OR LGPL-2.1-only.
+
+Files: include/instrumentation/events/*.h
+ include/wrapper/bitops.h
+ include/wrapper/ibt.h
+ include/wrapper/kref.h
+ include/wrapper/list.h
+ include/wrapper/stdarg.h
+ src/lib/ringbuffer/ring_buffer_mmap.c
+ src/lib/ringbuffer/ring_buffer_splice.c
+ tools/syscalls/lttng-syscalls-extractor/linux-link-trace-syscalls-as-data.patch
+ tools/syscalls/lttng-syscalls-extractor/linux-link-trace-syscalls-as-data.patch.license
+Copyright: 1999-2005 Karim Yaghmour <karim@opersys.com>
+ 2002-2005 Tom Zanussi <zanussi@us.ibm.com>, IBM Corp
+ 2008-2012, 2015-2016, 2024 Mathieu Desnoyers <mathieu.desnoyers@efficios.com>
+ 2012 Andrew Gabbasov <andrew_gabbasov@mentor.com>
+ 2012 Paul Woegerer <paul_woegerer@mentor.com>
+ 2013 Mohamad Gebai <mohamad.gebai@polymtl.ca>
+ 2014 Wade Farnsworth <wade_farnsworth@mentor.com>
+ 2016 Simon Marchi <simon.marchi@ericsson.com>
+ 2017-2018, 2024 Michael Jeanson <mjeanson@efficios.com>
+ 2022 Rouven Czerwinski <r.czerwinski@pengutronix.de>
+ 2025 Philippe Proulx <pproulx@efficios.com>
+License: GPL-2.0
+Comment:
+ These files carry SPDX-License-Identifier: GPL-2.0-only. The instrumentation
+ headers are derived from the Linux kernel's trace event headers;
+ ring_buffer_mmap.c and ring_buffer_splice.c reuse code from the kernel's
+ kernel/relay.c; list.h and kref.h are derived from the kernel's
+ include/linux/list.h and include/linux/rculist.h. The .patch file is a Linux
+ kernel patch whose licence is given in its REUSE .license file. Upstream's
+ LICENSE lists only include/instrumentation/events/*.h,
+ include/wrapper/list.h and the two ring buffer files; the other files here
+ are GPL-2.0-only by their own SPDX tags.
+
+Files: include/lttng/msgpack.h
+ src/lib/msgpack/msgpack.c
+Copyright: 2020 Francis Deslauriers <francis.deslauriers@efficios.com>
+License: LGPL-2.1
+Comment:
+ These files have carried SPDX-License-Identifier: LGPL-2.1-only since they
+ were added in 2020. Upstream's LICENSE does not list them as an exception to
+ the dual licence.
+
+Files: include/lttng/bitfield.h
+ include/lttng/bytecode.h
+ include/lttng/lttng-bytecode.h
+ include/lttng/prio_heap.h
+ src/lib/prio_heap/lttng_prio_heap.c
+ src/lttng-bytecode-interpreter.c
+ src/lttng-bytecode-specialize.c
+ src/lttng-bytecode-validator.c
+ src/lttng-bytecode.c
+Copyright: 2010-2019 Mathieu Desnoyers <mathieu.desnoyers@efficios.com>
+License: Expat
+Comment:
+ These files carry SPDX-License-Identifier: MIT. Upstream's LICENSE: "These
+ files are licensed under an MIT-style license. See LICENSES/MIT.txt for
+ details."
+
+License: GPL-2.0
+ This program is free software; you can redistribute it and/or modify it
+ under the terms of the GNU General Public License version 2 as published by
+ the Free Software Foundation.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+ details.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in "/usr/share/common-licenses/GPL-2".
+
+License: LGPL-2.1
+ This library is free software; you can redistribute it and/or modify it
+ under the terms of the GNU Lesser General Public License version 2.1 as
+ published by the Free Software Foundation.
+ .
+ This library is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public License for more
+ details.
+ .
+ On Debian systems, the complete text of the GNU Lesser General Public
+ License version 2.1 can be found in "/usr/share/common-licenses/LGPL-2.1".
+
+License: Expat
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to
+ deal in the Software without restriction, including without limitation the
+ rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+ sell copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+ IN THE SOFTWARE.
+Comment:
+ This is the text of upstream's LICENSES/MIT.txt (SPDX: MIT) without its
+ title line ("MIT License") and its placeholder copyright line. The copyright
+ notices it refers to are those of the Files stanza that uses this licence.

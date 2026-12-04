@@ -94,7 +94,9 @@ jobs:
           cache="$RUNNER_TEMP/pib-kernel-cache"
           mkdir -p "$cache"
           docker run --rm --entrypoint bash "$PIB_IMAGE" -ceu 'gcc --version; ccache --version; dpkg-query -W gcc gcc-14 binutils libc6-dev' > "$cache/identity"
-          cat palette-image-builder/deps/artifacts.json palette-image-builder/sbp/sources.json palette-image-builder/sbp/setup.sh palette-image-builder/pib/pib/sbp.py >> "$cache/identity"
+          cat palette-image-builder/UPSTREAM palette-image-builder/sbp/sources.json palette-image-builder/deps/artifacts.json palette-image-builder/sbp/setup.sh palette-image-builder/pib/pib/sbp.py >> "$cache/identity"
+          # the image's own sbp and package configs (elxr/)
+          find palette-image-builder/elxr/pkgbuild palette-image-builder/elxr/configs/packages -type f | sort | xargs sha256sum >> "$cache/identity"
           echo "PIB_S3_CACHE=$cache" >> "$GITHUB_ENV"
           python3 palette-image-builder/ci/kernel_cache.py restore \
             --root "$cache" --recipe palette-image-builder/examples/neat-minimal/kernel.json \
@@ -104,9 +106,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/pib-debs
-          key: pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-lookup
+          key: pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/UPSTREAM', 'palette-image-builder/deps/artifacts.json') }}-lookup
           restore-keys: |
-            pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-
+            pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/UPSTREAM', 'palette-image-builder/deps/artifacts.json') }}-
             pib-debs-v3-aarch64-neat-minimal-
             pib-debs-v2-aarch64-
       - name: Build, sign, verify and inspect the SWU
@@ -182,7 +184,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/pib-debs
-          key: pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/deps/artifacts.json') }}-${{ steps.deb-cache-content.outputs.digest }}
+          key: pib-debs-v3-aarch64-neat-minimal-${{ hashFiles('palette-image-builder/RELEASE', 'palette-image-builder/CODENAME', 'palette-image-builder/UPSTREAM', 'palette-image-builder/deps/artifacts.json') }}-${{ steps.deb-cache-content.outputs.digest }}
       - name: Report authenticated package-cache use
         if: always()
         env:

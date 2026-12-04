@@ -25,8 +25,7 @@ import yaml
 from pib import cli
 
 SOURCES = Path("/usr/share/pib/sbp/sources.json")  # default sources (sbp/sources.json)
-# sbp and its package configs from the swsoc-simaai-elxr-doc commit deps/artifacts.json pins, when it
-# carries them (deps/fetch-artifacts.py --sbp, with the files below and a SOURCE line naming it)
+# The image's own sbp and package configs (elxr/pkgbuild, elxr/configs/packages)
 BAKED_SRC = Path("/usr/share/pib/sbp-src")
 SBP_FILES = ("pkgbuild/sbp/cli.py", "configs/packages/packages.yaml")
 ARM64_LOADER = "/lib/ld-linux-aarch64.so.1"
@@ -78,9 +77,8 @@ PACKAGES   comma-separated: linux (the kernel), smifb, lttng (kernel-module pack
            leave custom-debs/, so the image falls back to SiMa.ai's
 
 Environment (set on the host; the launcher passes them):
-  PIB_PKGBUILD_SRC     a checkout of swsoc-simaai-elxr-doc or swsoc-elxr with pkgbuild/ (sbp)
-                       and configs/packages/, used instead of the image's own while it is set;
-                       needed only with an image that carries none
+  PIB_PKGBUILD_SRC     a checkout with pkgbuild/ (sbp) and configs/packages/ (such as
+                       swsoc-elxr), used instead of the image's own while it is set
   PIB_KERNEL_SRC       your kernel: a git repository on the host (a checkout or a bare one),
                        for a private repository or commits not pushed anywhere (the container
                        gets no credentials). Only its git directory is mounted, read-only; it
@@ -174,33 +172,19 @@ def check_url(what, url):
                 "repository, clone it on the host and set PIB_KERNEL_SRC to the clone")
 
 
-def baked():
-    """Where this image's own sbp and package configs come from (BAKED_SRC/SOURCE: the repository
-    and commit), or None when the image carries none."""
-    if not all((BAKED_SRC / f).is_file() for f in SBP_FILES):
-        return None
-    source = (BAKED_SRC / "SOURCE").read_text().split() if (BAKED_SRC / "SOURCE").is_file() else []
-    return f"{source[0]} @ {source[1]}" if len(source) == 2 else str(BAKED_SRC)
-
-
 def source_tree():
     """The tree with sbp and configs/packages, and what to call it: the checkout PIB_PKGBUILD_SRC
-    names when it is set, else this image's own (BAKED_SRC), which the image carries when the
-    swsoc-simaai-elxr-doc commit it was built from has them."""
-    named, own = os.environ.get("PIB_PKGBUILD_SRC"), baked()
-    if named:
-        named = os.path.abspath(named)  # sbp itself runs in the volume's tree, not here
-        missing = [f for f in SBP_FILES if not (Path(named) / f).is_file()]
-        if missing:
-            cli.die(f"PIB_PKGBUILD_SRC: {named}/{missing[0]} not found: PIB_PKGBUILD_SRC must be a checkout "
-                    "of swsoc-simaai-elxr-doc or swsoc-elxr that carries sbp and its package configs"
-                    + (f", or unset it to use this image's own ({own})" if own else ""))
-        return Path(named), f"PIB_PKGBUILD_SRC ({named})" + (", not this image's own" if own else "")
-    if not own:
-        cli.die("this image does not carry sbp yet: the swsoc-simaai-elxr-doc commit it was built from "
-                "has no pkgbuild/ and configs/packages/. Set PIB_PKGBUILD_SRC to a checkout with both "
-                "(swsoc-simaai-elxr-doc or swsoc-elxr)")
-    return BAKED_SRC, f"this image's, from {own}"
+    names when it is set, else this image's own (BAKED_SRC)."""
+    named = os.environ.get("PIB_PKGBUILD_SRC")
+    if not named:
+        return BAKED_SRC, "this image's own"
+    named = os.path.abspath(named)  # sbp itself runs in the volume's tree, not here
+    missing = [f for f in SBP_FILES if not (Path(named) / f).is_file()]
+    if missing:
+        cli.die(f"PIB_PKGBUILD_SRC: {named}/{missing[0]} not found: PIB_PKGBUILD_SRC must be a checkout "
+                "that carries sbp and its package configs (such as swsoc-elxr), "
+                "or unset it to use this image's own")
+    return Path(named), f"PIB_PKGBUILD_SRC ({named}), not this image's own"
 
 
 def config_names(target):

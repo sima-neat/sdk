@@ -1,0 +1,17 @@
+---
+# Builds the source's debian/: U-Boot with the FIT key's public half in its control DTBs.
+# pib package sets FIT_SIGN_KEYDIR/FIT_SIGN_KEYNAME to the workspace key from pib keys fit.
+name: "U-Boot for ${platform}"
+module: simaai.makedeb
+version: ${include:simaai-palette/version}
+options:
+  name: u-boot-${platform}
+  codename: ${include:simaai-palette/codename}
+  url: https://github.com/SiMa-ai/sima-ai-uboot.git
+  branch: master
+  env_extra:
+  - FIT_SIGN_KEYDIR=${oc.env:FIT_SIGN_KEYDIR}
+  - FIT_SIGN_KEYNAME=${oc.env:FIT_SIGN_KEYNAME}
+  - FIT_SIGN_ALGO=sha256,rsa2048
+  debfiles:
+  - u-boot-${platform}

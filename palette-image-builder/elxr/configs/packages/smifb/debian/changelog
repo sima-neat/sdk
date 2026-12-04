@@ -1,0 +1,19 @@
+smifb-modalix (4.6.0+sima1) unstable; urgency=medium
+
+  * Do not probe a DDC bus whose clock line is stuck low: the connector
+    poll drops from 128 ms to under 1 ms on the Modalix DevKit.
+
+ -- SiMa.ai Build Team <build@sima.ai>  Tue, 24 Nov 2026 05:43:40 +0000
+
+smifb-modalix (4.6.0) unstable; urgency=medium
+
+  * Initial Debian packaging for SiMa.ai modalix builds.
+  * Convert build from simaai.makefile to simaai.makedeb (debian/ tree
+    side-loaded from configs/packages/smifb via fetch_append -- the upstream smifb4.0
+    sources carry no debian/ dir of their own).
+  * Run depmod from the postinst so the module is visible to modprobe and
+    modinfo on a freshly bootstrapped rootfs.
+  * Track the upstream driver version (4.6.0) instead of the 2.2.2 that
+    the old deb_info block carried.
+
+ -- SiMa.ai Build Team <build@sima.ai>  Thu, 10 Sep 2026 00:00:00 +0000

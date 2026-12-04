@@ -1,0 +1,145 @@
+From: Nileshkumar Raghuvanshi <nilesh.r@sima.ai>
+Date: Thu, 19 Nov 2026 12:00:00 +0000
+Subject: [PATCH] do not probe a DDC bus whose clock line is stuck low
+
+An idle I2C bus reads high on both lines because of its pull-ups. A DDC
+port that is not wired on the board has none, so its clock reads low
+even when released. i2c-algo-bit then busy-waits its SCL timeout for
+every clock edge it attempts: 8 timeouts of 2 jiffies per probe, 64 ms
+of CPU per connector at HZ=250.
+
+The Modalix DevKit wires only the HDMI port of the SM768. The connector
+poll probed the DVI and VGA buses all the same, every 10 s from the
+system workqueue, and ran for 128.65 ms without sleeping. Every other
+work item queued on that CPU waited for it; EV74 replies handled on
+CPU 0 were delayed by 128.7 ms that way.
+
+Sample the released clock line under the bus lock before probing and
+report the connector as disconnected if it is low. Nothing can answer
+on such a bus, so no detection is lost, and a bus that idles high is
+probed exactly as before on every poll.
+
+Measured on a Modalix DevKit (6.18.3-modalix): output_poll_execute()
+goes from 128.65 ms to 0.73 ms. HDMI is still detected.
+---
+ smi_mode.c | 67 ++++++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 62 insertions(+), 5 deletions(-)
+
+--- a/smi_mode.c
++++ b/smi_mode.c
+@@ -3,6 +3,7 @@
+ 
+ 
+ #include "smi_drv.h"
++#include <linux/delay.h>
+ 
+ 
+ #include <drm/drm_fourcc.h>
+@@ -1399,6 +1400,62 @@
+ #endif
+ 
+ 
++/*
++ * Probe a bit-banged DDC bus, but only if there is a bus to probe.
++ *
++ * Problem:
++ *
++ * An idle I2C bus reads high on both lines because of its pull-ups. A DDC
++ * port that is not wired on the board has none, so its clock reads low even
++ * when released. i2c-algo-bit then busy-waits its SCL timeout for every clock
++ * edge it attempts: 8 timeouts of 2 jiffies per probe, 64 ms of CPU per
++ * connector at HZ=250. The connector poll repeats that every 10 s from the
++ * system workqueue and holds up everything else queued on that CPU meanwhile.
++ *
++ * Fix:
++ *
++ * Before starting a transfer, release SCL, wait one bit time and read the
++ * line back once.
++ *
++ *  - SCL reads low: nothing pulls the line up, so no transfer can be clocked
++ *    and no device can answer. Return false, which the callers report as
++ *    "disconnected", without calling drm_probe_ddc(). This takes a few
++ *    register accesses instead of 64 ms of busy-waiting.
++ *
++ *  - SCL reads high: the bus is wired. Call drm_probe_ddc() as before, so a
++ *    connector with a real bus is still probed on every poll and a monitor
++ *    plugged in later is still found.
++ *
++ * The line is sampled under the adapter's bus lock. No transfer can be in
++ * progress then, so a low reading cannot be another transfer's clock pulse or
++ * a slave stretching the clock; it can only be a line that never goes high.
++ *
++ * Adapters that are not run by i2c-algo-bit through bit_data (the hardware
++ * I2C option) have no SCL callbacks to use here and are probed unchanged.
++ */
++static bool smi_probe_ddc(struct smi_connector *smi_connector)
++{
++	struct i2c_adapter *adapter = &smi_connector->adapter;
++	struct i2c_algo_bit_data *bit = &smi_connector->bit_data;
++	bool idle_high;
++
++	if (adapter->algo_data != bit || !bit->setscl || !bit->getscl)
++		return drm_probe_ddc(adapter);
++
++	/* the bus lock keeps this from sampling SCL in the middle of a transfer */
++	i2c_lock_bus(adapter, I2C_LOCK_SEGMENT);
++	bit->setscl(bit->data, 1);
++	udelay(bit->udelay);
++	idle_high = bit->getscl(bit->data);
++	i2c_unlock_bus(adapter, I2C_LOCK_SEGMENT);
++
++	if (!idle_high)
++		return false;
++
++	return drm_probe_ddc(adapter);
++}
++
++
+ static enum drm_connector_status smi_connector_detect(struct drm_connector
+ 														  *connector,
+ 													  bool force)
+@@ -1443,7 +1500,7 @@
+                 ret = ddk750_edidHeaderReadMonitorExHwI2C();
+ 
+             else
+-				ret = drm_probe_ddc(&smi_connector->adapter);
++				ret = smi_probe_ddc(smi_connector);
+ 
+ 			if (ret)
+ 			{
+@@ -1469,7 +1526,7 @@
+ 					return connector_status_disconnected;
+ 			}
+ 
+-			if(!drm_probe_ddc(&smi_connector->adapter))
++			if(!smi_probe_ddc(smi_connector))
+ 			{
+ 				
+ 				sdev->m_connector = sdev->m_connector & (~USE_VGA);
+@@ -1502,7 +1559,7 @@
+ 			if (hwi2c_en)
+                 ret = ddk768_edidHeaderReadMonitorExHwI2C(0);
+             else
+-				ret = drm_probe_ddc(&smi_connector->adapter);
++				ret = smi_probe_ddc(smi_connector);
+ 
+ 			if (ret)
+ 			{
+@@ -1531,7 +1588,7 @@
+ 			if (hwi2c_en)
+ 			    ret = ddk768_edidHeaderReadMonitorExHwI2C(1);
+ 			else
+-				ret = drm_probe_ddc(&smi_connector->adapter);	
++				ret = smi_probe_ddc(smi_connector);	
+ 
+ 			if (ret)
+ 			{
+@@ -1569,7 +1626,7 @@
+ #if 0//ndef AUDIO_EN
+ 			if (hdmi_hotplug_detect())
+ #else
+-			if (drm_probe_ddc(&smi_connector->adapter))
++			if (smi_probe_ddc(smi_connector))
+ #endif
+ 			{
+ 				dbg_msg("detect HDMI connected(GPIO 8,9) \n");

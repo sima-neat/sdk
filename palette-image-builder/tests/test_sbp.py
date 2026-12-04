@@ -468,34 +468,46 @@ class Layout(unittest.TestCase):
             self.assertNotRegex(env, rf'(^|\s){name}=', f'{name} would leak into pib build')
         self.assertIn('!sbp/', (ROOT / '.dockerignore').read_text().splitlines())
 
-    def test_sbp_comes_with_the_pinned_commit(self):
-        """pib-package-tools fetches sbp and its package configs from the commit deps/artifacts.json
-        pins, into the tree pib package and the sbp wrapper look in, and checks them and the tools;
-        PIB's own image configs, which pib init copies into workspaces, never hold configs/packages."""
+    def test_sbp_comes_from_elxr(self):
+        """pib-package-tools copies sbp and its package configs from elxr/ into the tree pib package
+        and the sbp wrapper look in, and checks them and the tools; PIB's own image configs, which
+        pib init copies into workspaces, never hold configs/packages."""
         text = (ROOT / 'Dockerfile').read_text()
         names = [m[1] for m in re.findall(r'^FROM\s+(\S+)(?:\s+AS\s+(\S+))?', text, re.M)]
         body = dict(zip(names, re.split(r'^FROM\s+.*$', text, flags=re.M)[1:]))
         tools = body['pib-package-tools']
-        self.assertIn(f'python3 /tmp/deps/fetch-artifacts.py --sbp {sbp.BAKED_SRC}\n', tools)
+        parts = ('pkgbuild', 'configs/packages')
+        for part in parts:
+            self.assertIn(f'COPY elxr/{part}/ {sbp.BAKED_SRC}/{part}/\n', tools)
+        for f in sbp.SBP_FILES:
+            self.assertTrue((ROOT / 'elxr' / f).is_file(), f)
         # The entrypoint runs pib package's set-up only when it is there, so the image must have it
         # where the entrypoint looks.
         self.assertIn('COPY --chmod=755 sbp/setup.sh /usr/local/lib/pib/sbp-setup\n', tools)
         self.assertIn('[ -x /usr/local/lib/pib/sbp-setup ]', (ROOT / 'entrypoint.sh').read_text())
         self.assertIn('COPY --chmod=755 sbp/sbp /usr/local/bin/sbp\n', tools)
         self.assertIn('command -v "$tool"', tools, 'the tools pib package builds with are checked')
-        check = tools.split(f'if [ -d {sbp.BAKED_SRC} ]; then', 1)
-        self.assertEqual(len(check), 2, 'the fetched sbp is checked')
-        self.assertIn('sbp --help', check[1], 'it must start')
-        self.assertIn('pkgutil.walk_packages(sbp.__path__', check[1], 'and all of its modules must import')
-        self.assertNotIn('--sbp', body['pib-deps'])
-        self.assertIn('rm -rf /tmp/pib-artifacts /usr/share/pib/configs/packages', body['pib-deps'])
+        self.assertIn('sbp --help', tools, 'sbp must start')
+        self.assertIn('pkgutil.walk_packages(sbp.__path__', tools, 'and all of its modules must import')
+        self.assertEqual(re.findall(r'^COPY (elxr/\S+)', body['pib-deps'], re.M),
+                         ['elxr/configs/images/', 'elxr/files/', 'elxr/scripts/'])
+        self.assertIn('!elxr/', (ROOT / '.dockerignore').read_text().splitlines())
         self.assertIn(f'src="${{PIB_PKGBUILD_SRC:-{sbp.BAKED_SRC}}}"', (ROOT / 'sbp/sbp').read_text())
-        fetcher = script(ROOT / 'deps/fetch-artifacts.py')
-        self.assertEqual(fetcher.SBP_FILES, sbp.SBP_FILES, 'what the fetch checks is what pib package needs')
-        self.assertIn(f'for part in {fetcher.SBP_PARTS!r}:', (ROOT / 'host/pib').read_text(),
+        self.assertIn(f'for part in {parts!r}:', (ROOT / 'host/pib').read_text(),
                       'PIB_PKGBUILD_SRC mounts the same two parts')
         # run-unit-tests.sh copies the image's configs here: PIB's image has none to copy
         self.assertFalse((ROOT / 'configs/packages').exists())
+
+    def test_sbp_runs_only_under_pib_package(self):
+        env = {k: v for k, v in os.environ.items() if k != 'PIB_PACKAGE_SETUP'}
+        for argv in (['package', '-p', 'atf-modalix'], ['list'], ['--help']):
+            r = subprocess.run([str(ROOT / 'sbp/sbp'), *argv], capture_output=True, text=True, env=env)
+            self.assertEqual((r.returncode, r.stderr.strip()),
+                             (2, 'sbp: run it through pib package (pib package -p <package>), not on its own'))
+        r = subprocess.run([str(ROOT / 'sbp/sbp'), 'list'], capture_output=True, text=True,
+                           env={**env, 'PIB_PACKAGE_SETUP': '1', 'PIB_PKGBUILD_SRC': '/nonexistent'})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('no pkgbuild/sbp at /nonexistent', r.stderr, 'past the guard after the set-up')
 
     def test_launcher_has_no_unpublished_default(self):
         text = (ROOT / 'host/pib').read_text()
@@ -916,7 +928,7 @@ class Orchestration(unittest.TestCase):
                     'DEBFULLNAME': 'PIB local build', 'DEBEMAIL': 'pib-package@localhost'}  # sbp/setup.sh's
         self.patches = [patch.dict(os.environ, self.env),
                         patch.object(sbp, 'SOURCES', base / 'sources.json'),
-                        patch.object(sbp, 'BAKED_SRC', base / 'baked'),  # the image's own: none
+                        patch.object(sbp, 'BAKED_SRC', base / 'baked'),  # the image's own
                         patch.object(sbp, 'ARM64_LOADER', shutil.which('true')),
                         patch.object(cli, 'RELEASE_FILE', base / 'release'),
                         patch.object(cli, 'CODENAME_FILE', base / 'codename'),
@@ -1205,22 +1217,15 @@ class Orchestration(unittest.TestCase):
 
     def test_the_images_own_sbp_unless_pib_packages_src_names_another(self):
         ws = workspace(self.base, 'minimal')
-        not_yet = script(ROOT / 'ci/check-sbp-start.py').NOT_YET
         del os.environ['PIB_PKGBUILD_SRC']
-        msg = dies(self.pib_package, ws, '-p', 'linux')    # neither: stops before sbp runs
-        self.assertIn(not_yet, msg, 'what CI looks for in the start check')
-        self.assertIn('Set PIB_PKGBUILD_SRC', msg)
-        self.assertFalse(self.log.exists(), 'sbp never ran')
-        # the tree the image fetched from the pinned commit (deps/fetch-artifacts.py --sbp)
-        shutil.copytree(self.src, self.base / 'baked')
-        pin = 'https://github.com/SiMa-ai/swsoc-simaai-elxr-doc.git ' + 'c' * 40
-        (self.base / 'baked/SOURCE').write_text(pin + '\n')
+        shutil.copytree(self.src, self.base / 'baked')  # the image's own (elxr/)
+        own = "pib: sbp and its package configs: this image's own"
+        self.assertEqual(script(ROOT / 'ci/check-sbp-start.py').OWN, own, 'what CI looks for in the start check')
         out, calls = self.printed(ws, '-p', 'linux', '--dry-run')
-        self.assertIn("pib: sbp and its package configs: this image's, from " + pin.replace(' ', ' @ '), out)
+        self.assertIn(own, out)
         self.assertEqual({c['src'] for c in calls}, {str(self.base / 'baked')}, 'sbp runs from it too')
         out, calls = self.printed(ws, '--list')
-        self.assertIn("pib: sbp and its package configs: this image's, from " + pin.replace(' ', ' @ '), out,
-                      'list names it too')
+        self.assertIn(own, out, 'list names it too')
         self.assertEqual([c['src'] for c in calls], [str(self.base / 'baked')])
         # PIB_PKGBUILD_SRC replaces it
         os.environ['PIB_PKGBUILD_SRC'] = str(self.src)
@@ -1235,17 +1240,14 @@ class Orchestration(unittest.TestCase):
         (self.src / 'pkgbuild/sbp/cli.py').unlink()
         msg = dies(self.pib_package, ws, '-p', 'linux')
         self.assertIn(f'PIB_PKGBUILD_SRC: {self.src}/pkgbuild/sbp/cli.py not found', msg)
-        self.assertIn("or unset it to use this image's own (" + pin.replace(' ', ' @ ') + ")", msg)
-        self.assertNotIn(not_yet, msg)
-        # without the image's own, PIB_PKGBUILD_SRC alone is named; a relative one is taken from here,
-        # and sbp, which runs in the volume's tree, gets it absolute
-        shutil.rmtree(self.base / 'baked')
+        self.assertIn("or unset it to use this image's own", msg)
+        # a relative one is taken from here, and sbp, which runs in the volume's tree, gets it absolute
         shutil.copytree(self.base / 'swsoc-elxr', self.base / 'other')
         (self.base / 'other/pkgbuild/sbp/cli.py').write_text('')
         os.environ['PIB_PKGBUILD_SRC'] = os.path.relpath(self.base / 'other', ws)
         other = Path(os.path.realpath(self.base)) / 'other'
         out, calls = self.printed(ws, '-p', 'linux', '--dry-run')
-        self.assertIn(f"pib: sbp and its package configs: PIB_PKGBUILD_SRC ({other})", out)
+        self.assertIn(f"pib: sbp and its package configs: PIB_PKGBUILD_SRC ({other}), not this image's own", out)
         self.assertEqual({c['src'] for c in calls}, {str(other)})
 
     def test_a_changed_source_is_never_stamped_before_it_is_built(self):
@@ -1544,8 +1546,8 @@ class Orchestration(unittest.TestCase):
 
 
 class StartCheck(unittest.TestCase):
-    """ci/check-sbp-start.py passes CI only when pib package --list ran the image's own sbp, from the
-    commit deps/artifacts.json pins: not an image without sbp, nor a listing from PIB_PKGBUILD_SRC."""
+    """ci/check-sbp-start.py passes CI only when pib package --list ran the image's own sbp, not a
+    listing from PIB_PKGBUILD_SRC."""
 
     def check(self, code, stdout, stderr=''):
         start = script(ROOT / 'ci/check-sbp-start.py')
@@ -1554,20 +1556,12 @@ class StartCheck(unittest.TestCase):
         with patch('sys.stdout', new_callable=io.StringIO), patch('sys.stderr', new_callable=io.StringIO) as err:
             return start.check(launcher), err.getvalue()
 
-    def test_only_the_images_own_sbp_from_the_pinned_commit_passes(self):
-        pin = json.loads((ROOT / 'deps/artifacts.json').read_text())['upstream']
-        own = f"pib: sbp and its package configs: this image's, from {pin['repository']} @ {pin['commit']}"
-        start = script(ROOT / 'ci/check-sbp-start.py')
-        self.assertEqual(start.OWN, own, 'the line sbp.cmd_package prints for the SOURCE fetch-artifacts writes')
+    def test_only_the_images_own_sbp_passes(self):
+        own = script(ROOT / 'ci/check-sbp-start.py').OWN
         self.assertEqual(self.check(0, own + '\npib: sbp list\n')[0], 0)
-        rc, err = self.check(0, own.replace(pin['commit'], 'c' * 40) + '\n')
-        self.assertEqual(rc, 1)
-        self.assertIn("not with the image's own sbp", err)
-        rc, err = self.check(0, 'pib: sbp and its package configs: PIB_PKGBUILD_SRC (/src)\n')
+        rc, err = self.check(0, 'pib: sbp and its package configs: PIB_PKGBUILD_SRC (/src), not this image\'s own\n')
         self.assertEqual(rc, 1, 'a checkout named by PIB_PKGBUILD_SRC does not prove the image')
-        rc, err = self.check(1, '', f'pib: {start.NOT_YET}: the swsoc-simaai-elxr-doc commit ...\n')
-        self.assertEqual(rc, 1)
-        self.assertIn('the image carries no sbp', err)
+        self.assertIn("not with the image's own sbp", err)
         rc, err = self.check(2, '', 'usage: pib ...\n')
         self.assertEqual(rc, 1)
         self.assertIn('did not start (exit 2)', err)
