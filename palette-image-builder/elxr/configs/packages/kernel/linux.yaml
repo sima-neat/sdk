@@ -1,0 +1,62 @@
+---
+name: "Package Linux Kernel for ${platform}"
+module: simaai.makefile
+options:
+  name: linux-${platform}
+  codename: ${include:simaai-palette/codename}
+  url: https://github.com/SiMa-ai/simaai-linux.git
+  # SiMa.ai's public kernel repository, built at the tip of master: no commit is pinned.
+  # Its history is squashed releases; today its master is the 3.0 release, with the FIT
+  # step (scripts/sima/make-kernel-fit.sh). pib package (Palette SDK) does not
+  # use this url or branch: in its copy of this file it rewrites both lines (keep each on
+  # one line) to the repository and branch of its sbp/sources.json, or to the kernel
+  # source its user names (--kernel-url and --kernel-ref, PIB_KERNEL_URL and
+  # PIB_KERNEL_REF, or PIB_KERNEL_SRC), and adds the commit-id it builds.
+  branch: master
+  patches:
+  - kernel/0001-HACK-do-not-put-commit-hash-in-version-string.patch
+  bdeps:
+  - bison
+  - flex
+  - quilt
+  - zlib1g-dev
+  - bzip2
+  - bc
+  - rsync
+  - kmod
+  - cpio
+  - libssl-dev
+  - libdw-dev
+  - libelf-dev
+  - openssl
+  # modalix boots a kernel FIT via `bootm`; with a source that has the FIT step
+  # (SiMa.ai's 3.0, today's master) the deb build (mkimage + dtc) ships it as
+  # /boot/fitImage.
+  - u-boot-tools
+  - device-tree-compiler
+  config: defconfig
+  # FIT_KERNEL_LOAD_ADDR MUST match U-Boot's kernel_addr env.
+  # The FIT is signed with FIT_SIGN_KEYDIR/<FIT_SIGN_KEYNAME>.{key,crt} from the
+  # environment (pib package passes the workspace key from pib keys fit). Set both or
+  # neither: with FIT_SIGN_KEYDIR unset or empty the FIT is unsigned, and
+  # FIT_SIGN_KEYDIR alone stops the deb build at the FIT step (there is no default
+  # key name). A non-secure U-Boot checks only the FIT's hashes; a secure one
+  # checks its signature against the key that U-Boot carries (same key name and
+  # algorithm), or bootm rejects the FIT.
+  extra_makeflags: KBUILD_DEFCONFIG=simaai_${platform}_defconfig ARCH=arm64 LOCALVERSION=-${platform} DTC_FLAGS=-@
+    FIT_KERNEL_LOAD_ADDR=0x1075000000 FIT_SIGN_KEYDIR=${oc.env:FIT_SIGN_KEYDIR,''}
+    FIT_SIGN_KEYNAME=${oc.env:FIT_SIGN_KEYNAME,''} FIT_SIGN_ALGO=sha256,rsa2048
+  targets:
+  - bindeb-pkg
+  debfiles:
+  - linux-headers
+  - linux-image
+  - linux-libc-dev
+  build_prepend:
+  - sh kernel/populate_build.sh $B/.version ${oc.env:BUILD, 1}
+  # The FIT embeds the Image; drop the raw copies once the deb is built.
+  build_append:
+  - rm -f $B/arch/arm64/boot/Image $B/arch/arm64/boot/Image.gz
+  # `make clean` leaves the deb staging trees (and their fitImage); builddeb refills them.
+  buildclean_append:
+  - rm -rf $B/debian

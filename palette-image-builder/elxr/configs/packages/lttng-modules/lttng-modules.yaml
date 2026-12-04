@@ -1,0 +1,75 @@
+---
+name: "Lttng Kernel Modules for ${platform}"
+module: simaai.makefile
+options:
+  name: lttng-modules-${platform}
+  codename: ${include:simaai-palette/codename}
+  deb_info:
+    description: "Lttng Kernel Modules"
+    maintainer: "SiMa.ai Technologies, Inc. <build@sima.ai>"
+    homepage: "https://lttng.org"
+    arch: arm64
+    # -1 revision: bookworm already owns a different
+    # lttng-modules-modalix_2.14_arm64.deb in the shared release pool.
+    version: 2.14-1
+    section: embedded
+  url: https://git.lttng.org/lttng-modules.git
+  # v2.14.7, the version of SiMa.ai's lttng-modules-modalix 2.14-1
+  branch: stable-2.14
+  commit-id: 5f23d6ea07a1b965c9f805c1dd5aab0a213b455b
+  source: .
+  targets:
+  - modules
+  bdeps:
+  - linux-headers-6.18.3-${platform}:arm64
+  extra_makeflags: KERNELDIR=$T/usr/src/linux-headers-6.18.3-${platform} ARCH=arm64
+  odir: $T/usr/src/linux-headers-6.18.3-${platform}
+  install_append:
+  - install -d $O/lib/modules/6.18.3-${platform}/extra
+  - install -d $O/lib/modules/6.18.3-${platform}/extra/libs
+  - install -d $O/lib/modules/6.18.3-${platform}/extra/probes
+  - install -d $O/lib/modules/6.18.3-${platform}/extra/tests
+  - cp $S/src/lttng-counter-client-percpu-32-modular.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-ring-buffer-metadata-mmap-client.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-wrapper.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-statedump.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-ring-buffer-client-discard.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-counter-client-percpu-64-modular.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-ring-buffer-client-mmap-discard.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-ring-buffer-metadata-client.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-clock.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-ring-buffer-client-overwrite.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-ring-buffer-client-mmap-overwrite.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-ring-buffer-event-notifier-client.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lttng-tracer.ko $O/lib/modules/6.18.3-${platform}/extra/
+  - cp $S/src/lib/lttng-lib-ring-buffer.ko $O/lib/modules/6.18.3-${platform}/extra/libs/
+  - cp $S/src/lib/lttng-counter.ko $O/lib/modules/6.18.3-${platform}/extra/libs/
+  - cp $S/src/tests/lttng-clock-plugin-test.ko $O/lib/modules/6.18.3-${platform}/extra/tests/
+  - cp $S/src/tests/lttng-test.ko $O/lib/modules/6.18.3-${platform}/extra/tests/
+  - cp $S/src/probes/lttng-probe-sock.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-power.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-vmscan.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-i2c.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-rcu.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-timer.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-writeback.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-gpio.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-statedump.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-skb.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-net.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-printk.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-block.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-napi.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-signal.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-sunrpc.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-9p.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-module.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-jbd2.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-udp.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-sched.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-irq.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-regulator.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  - cp $S/src/probes/lttng-probe-workqueue.ko $O/lib/modules/6.18.3-${platform}/extra/probes/
+  # The licences of the modules (upstream ships no debian/ dir): a DEP-5 file kept here.
+  - install -d $O/usr/share/doc/lttng-modules-${platform}
+  - install -m 0644 lttng-modules/copyright $O/usr/share/doc/lttng-modules-${platform}/copyright
