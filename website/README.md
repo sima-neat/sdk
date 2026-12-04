@@ -67,8 +67,8 @@ Before pushing, run `npm run build` to check every locale and its internal links
 ## GitHub Pages workflow
 
 `.github/workflows/docs-pages.yml` builds all languages for documentation pull
-requests and `sdk-docs-*` tags without publishing. Pushes or manual dispatches on
-`main` and `develop` publish a combined artifact through `github-pages`:
+requests, `develop` pushes, and `sdk-docs-*` tags without publishing. Only pushes
+or manual dispatches on `main` publish a combined artifact through `github-pages`:
 
 - `/` is built only from current `main`.
 - `/staging-preview/` is built only from current `develop`.
@@ -83,9 +83,13 @@ the develop preview remains available. Build failures preserve the deployed site
 This workflow does not publish PIB packages: preview installation requires a
 qualified `sdk/pib@develop` package from the separate image workflow.
 
-Repository Pages settings and environment rules must permit deployments from
-both `main` and `develop`; DNS is managed separately in Vulcan. Feature-branch
-pushes and manual dispatches on other refs do not publish.
+The preview updates when `main` publishes; a `develop` push validates the docs
+without changing the deployed site. To refresh the preview between promotions,
+manually dispatch this workflow on `main`.
+
+Repository Pages settings and environment rules permit branch deployments only
+from `main`; DNS is managed separately in Vulcan. Feature-branch pushes and manual
+dispatches on other refs do not publish.
 
 ## Reader paths
 
