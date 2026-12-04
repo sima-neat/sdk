@@ -52,7 +52,7 @@ def package_arguments(env, cwd):
         for part in ('pkgbuild', 'configs/packages'):
             if not (src / part).is_dir():
                 raise ValueError(f'PIB_PKGBUILD_SRC: {src} has no {part}/; it must be a checkout with '
-                                 'pkgbuild/ and configs/packages/ (swsoc-simaai-elxr-doc or swsoc-elxr)')
+                                 'pkgbuild/ and configs/packages/ (such as swsoc-elxr)')
             args += ['-v', f'{src / part}:/src/{part}:ro']
         args += ['-e', 'PIB_PKGBUILD_SRC=/src']
     if env.get('PIB_GIT_MIRRORS'):

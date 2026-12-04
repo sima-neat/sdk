@@ -1,0 +1,18 @@
+#!/bin/sh
+# @KERNEL_RELEASE@ is substituted by debian/rules at build time; taking the
+# running kernel here would be wrong, since the rootfs this lands in is
+# assembled by mmdebstrap under emulation.
+
+set -e
+
+KERNEL_RELEASE=@KERNEL_RELEASE@
+
+case "$1" in
+configure)
+	/sbin/depmod -a "$KERNEL_RELEASE"
+	;;
+esac
+
+#DEBHELPER#
+
+exit 0

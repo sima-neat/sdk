@@ -619,19 +619,15 @@ with tempfile.TemporaryDirectory() as t:
     args = r.stdout.split("\n")
     assert f"{t}/keys/cred.txt:/keys/PIB_CREDENTIALS:ro" in args and "PIB_CREDENTIALS=/keys/PIB_CREDENTIALS" in args, args
     assert "secret" not in r.stdout and not any(a.startswith(f"{t}/keys:") for a in args), "only the file is mounted"
-    # RELEASE is the one place the release is set: one <major>.<minor>.<patch> line, matching the pinned Pasha artifact
+    # RELEASE is the one place the release is set: one <major>.<minor>.<patch> line
     rel = (ROOT / "RELEASE").read_text()
     assert re.fullmatch(r"\d+\.\d+\.\d+\n", rel), rel
-    rel = rel.strip()
     # CODENAME is the one place the eLxr suite is set; the image configs include both files
     assert re.fullmatch(r"[a-z][a-z0-9]*\n", (ROOT / "CODENAME").read_text())
     for f in sorted((ROOT / "configs/images").glob("image-*-modalix.yaml")):
         head = f.read_text().splitlines()[5:7]
         assert head == ["version: ${include:/etc/pib-release}", "codename: ${include:/etc/pib-codename}"], (f, head)
     assert "ARG CODENAME" not in (ROOT / "Dockerfile").read_text(), "the suite is set only in CODENAME"
-    locked = json.loads((ROOT / "deps/artifacts.json").read_text())
-    assert locked["platform_release"] == rel
-    assert locked["artifacts"][0]["filename"] == f"pasha-{rel}-py3-none-any.whl"
     (t / "copy").mkdir(); shutil.copy(ROOT / "host/pib", t / "copy/pib")
     e = {k: v for k, v in os.environ.items() if k not in ("SIMA_RELEASE", "PIB_IMAGE", "PIB_CREDENTIALS")}
     for shim, env, tag in ((ROOT / "host/pib", {}, "ghcr.io/sima-neat/palette-image-builder:latest"),

@@ -1,0 +1,44 @@
+#!/usr/bin/make -f
+
+# sbp passes these in through env_extra (see smifb.yaml): the board flavor,
+# the kernel release this module is built for, and the matching headers as
+# unpacked into the sbp sysroot. The defaults only serve a bare
+# dpkg-buildpackage run outside sbp.
+PLATFORM ?= modalix
+KERNEL_RELEASE ?= 6.18.3-$(PLATFORM)
+KERNELDIR ?= /lib/modules/$(KERNEL_RELEASE)/build
+
+PKG = smifb-$(PLATFORM)
+MODDIR = debian/$(PKG)/lib/modules/$(KERNEL_RELEASE)/extra
+
+# Upstream's Makefile assigns KERNELDIR with ':=', so it has to come in on
+# the command line to win over that. CROSS_COMPILE and HOSTCC come from the
+# environment sbp exports; kbuild derives CC from CROSS_COMPILE itself.
+KBUILD_ARGS = \
+	KERNELDIR=$(KERNELDIR) \
+	ARCH=arm64 \
+	CROSS_COMPILE=$(CROSS_COMPILE) \
+	HOSTCC=$(HOSTCC)
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) $(KBUILD_ARGS) default
+
+# Upstream's install target runs modules_install plus depmod against the
+# build host's kernel, which is not what is being packaged.
+override_dh_auto_install:
+	install -d $(MODDIR)
+	install -m 0644 smifb.ko $(MODDIR)/
+
+# A module in extra/ stays invisible to modprobe and modinfo until depmod
+# regenerates modules.dep, and the image rootfs is populated by mmdebstrap
+# where the target kernel is not the running one - so the release the
+# postinst passes to depmod has to be substituted in here.
+override_dh_installdeb:
+	dh_installdeb
+	sed -i s/@KERNEL_RELEASE@/$(KERNEL_RELEASE)/ debian/$(PKG)/DEBIAN/postinst
+
+override_dh_auto_clean:
+	$(MAKE) $(KBUILD_ARGS) clean
