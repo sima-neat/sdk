@@ -66,11 +66,32 @@ options:
   branch: v4.6.0
   commit-id: 3a2a5616157a22895a55a1c4cf0474a431e6fa58
 """
+UBOOT_YAML = """\
+---
+name: "U-Boot for ${platform}"
+module: simaai.makedeb
+options:
+  name: u-boot-${platform}
+  url: https://github.com/SiMa-ai/sima-ai-uboot.git
+  branch: master
+"""
+ATF_YAML = """\
+---
+name: "ARM Trusted Firmware for ${platform}"
+module: simaai.makedeb
+options:
+  name: atf-${platform}
+  url: https://github.com/SiMa-ai/soc-simaai-atf.git
+  branch: master
+"""
 PARAMS = """\
 # boot firmware
 pboot_common:
 - linux-image-6.18.3-${platform}* u-boot-${platform} atf-${platform}
 """
+# The image's package list: the kernel, its modules, U-Boot and ATF
+FREQUENT = ('- ${package:kernel/linux.yaml,{platform:modalix}}\n- ${package:u-boot/u-boot.yaml,{platform:modalix}}\n'
+            '- ${package:atf/atf.yaml,{platform:modalix}}\n- ${package:smifb/smifb.yaml,{platform:modalix}}\n')
 KERNEL_URL = 'https://git.example/simaai-linux.git'  # tests map it to a local repository
 SOURCES = {"release": "3.0.0", "codename": "agate", "packages": {
     "linux-modalix": {"config": "kernel/linux.yaml", "url": KERNEL_URL, "branch": "master"},
@@ -97,7 +118,7 @@ args = sys.argv[1:]
 log = {"args": args, "cwd": os.getcwd(), "BUILD": os.environ.get("BUILD"),
        "jobs": os.environ.get("PYTHON_CPU_COUNT"), "src": os.environ.get("PIB_PKGBUILD_SRC"),
        "keydir": os.environ.get("FIT_SIGN_KEYDIR"), "keyname": os.environ.get("FIT_SIGN_KEYNAME"),
-       "REPO": os.environ.get("REPO"),
+       "REPO": os.environ.get("REPO"), "REPO_PULL": os.environ.get("REPO_PULL"), "ROT_KEY": os.environ.get("ROT_KEY"),
        "git_map": [(os.environ.get(f"GIT_CONFIG_KEY_{i}"), os.environ.get(f"GIT_CONFIG_VALUE_{i}"))
                    for i in range(int(os.environ.get("GIT_CONFIG_COUNT") or 0))],
        "pib_kernel_vars": sorted(k for k in os.environ if k.startswith("PIB_KERNEL_"))}
@@ -171,6 +192,12 @@ for name, deb, ver in (("smifb-modalix", "smifb-modalix", "4.6.0~git{n}-0"),
         if tasks.startswith("clean") or not built.exists():
             built.parent.mkdir(parents=True, exist_ok=True); built.write_text(str(n))
             publish(deb, ver.format(n=f"20261119{n:04d}"), {"lib/modules/6.18.3-modalix/extra/m.ko": deb})
+if "u-boot-modalix" in pick and not os.environ.get("FAKE_NO_UBOOT"):
+    assert tasks == "clean+", "U-Boot is always built from scratch"
+    publish("u-boot-modalix", "3.0.0", {"boot/u-boot.bin": "u-boot"})
+if "atf-modalix" in pick:
+    assert tasks == "clean+" and "u-boot-modalix" in entries, "ATF packs the U-Boot built before it"
+    publish("atf-modalix", "3.0.0", {"boot/fip.bin": "fip"})
 index.parent.mkdir(parents=True, exist_ok=True)
 index.write_text("\n".join("".join(f"{k}: {v}\n" for k, v in e.items()) for e in entries.values()))
 '''
@@ -230,9 +257,12 @@ def url_map(config, url, repo):
 def fake_tree(base):
     src = base / 'swsoc-elxr'
     for rel, text in (('pkgbuild/sbp/cli.py', ''), ('configs/packages/packages.yaml', ''),
+                      ('configs/packages/packages-frequent.yaml', FREQUENT),
                       ('configs/packages/kernel/linux.yaml', LINUX_YAML),
                       ('configs/packages/lttng-modules/lttng-modules.yaml', LTTNG_YAML),
                       ('configs/packages/smifb/smifb.yaml', SMIFB_YAML),
+                      ('configs/packages/u-boot/u-boot.yaml', UBOOT_YAML),
+                      ('configs/packages/atf/atf.yaml', ATF_YAML),
                       ('configs/packages/simaai-palette/codename', 'agate\n')):
         (src / rel).parent.mkdir(parents=True, exist_ok=True)
         (src / rel).write_text(text)
@@ -318,6 +348,19 @@ class Launcher(unittest.TestCase):
         self.assertIn(f'{self.ws}:/workspace', args)
         self.assertFalse(any('pib-package' in a or a.startswith((*PACKAGE_VARIABLES, 'type=tmpfs'))
                              for a in args), args)
+
+    def test_rot_key_mounted_only_for_atf(self):
+        def keys(*p):
+            return [a for a in self.run_pib('package', *p).stdout.splitlines() if ':/workspace/keys/' in a]
+        fit = [f'{self.ws}/keys/{n}:/workspace/keys/{n}:ro' for n in ('fit-signing.key', 'fit-signing.crt')]
+        self.assertEqual(keys('-p', 'atf'), fit, 'no key file, no mount')
+        (self.ws / 'keys/rot-key.pem').write_text('secret rot')
+        rot = f'{self.ws}/keys/rot-key.pem:/workspace/keys/rot-key.pem:ro'
+        for p in (['-p', 'atf'], ['-patf-modalix'], ['--packages=linux,atf'], ['--pack', 'u-boot, atf'],
+                  ['--dry-run', '-p', 'atf']):
+            self.assertEqual(keys(*p), fit + [rot], p)
+        for p in (['-p', 'u-boot'], ['-p', 'linux'], ['--list']):
+            self.assertEqual(keys(*p), fit, p)
 
     def test_outside_a_workspace_nothing_is_created(self):
         bare = self.root / 'bare'
@@ -553,13 +596,18 @@ class Layout(unittest.TestCase):
         for component, config in sbp.CONFIGS.items():
             name = cli.read_yaml(fixture / config)['options']['name'].replace('${platform}', 'modalix')
             self.assertEqual(name, sbp.config_names('modalix')[component])
-        self.assertTrue(os.access(fixture / 'smifb/debian/rules', os.X_OK), 'dpkg-buildpackage runs it')
+            self.assertEqual(cli.read_yaml(fixture / config)['options']['url'],
+                             cli.read_yaml(ROOT / 'elxr/configs/packages' / config)['options']['url'],
+                             f'{config}: the stand-in names the real repository')
+        for rules in (fixture / 'smifb/debian/rules', ROOT / 'ci/sbp-fixture/src/u-boot/debian/rules',
+                      ROOT / 'ci/sbp-fixture/src/atf/debian/rules'):
+            self.assertTrue(os.access(rules, os.X_OK), f'dpkg-buildpackage runs {rules}')
 
 
 class GitMirrors(unittest.TestCase):
     """setup.sh's git block: Bitbucket URLs reach the mirrors, and the kernel's placeholder URL the
     user's kernel repository, also when another user owns them; a Bitbucket repository without a
-    mirror fails locally; GitHub URLs are never rewritten, even with a mirror of that name."""
+    mirror fails locally; a GitHub URL reaches a mirror only as that mirror's origin, never by name."""
 
     def test_clone_through_a_mirror_and_from_the_users_kernel(self):
         setup = (ROOT / 'sbp/setup.sh').read_text()
@@ -577,6 +625,12 @@ class GitMirrors(unittest.TestCase):
             git('-C', str(t / 'work'), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'm')
             git('clone', '-q', '--mirror', str(t / 'work'), str(t / 'mirrors/demo.git'))
             git('clone', '-q', '--mirror', str(t / 'work'), str(t / 'mirrors/simaai-linux.git'))
+            uboot = 'https://github.com/SiMa-ai/sima-ai-uboot.git'  # a mirror of a GitHub repository
+            git('clone', '-q', '--mirror', str(t / 'work'), str(t / 'mirrors/sima-ai-uboot.git'))
+            git('-C', str(t / 'mirrors/sima-ai-uboot.git'), 'config', 'remote.origin.url', uboot)
+            git('clone', '-q', '--mirror', str(t / 'work'), str(t / 'mirrors/plain.git'))  # origin without .git
+            git('-C', str(t / 'mirrors/plain.git'), 'config', 'remote.origin.url', 'https://github.com/SiMa-ai/plain')
+            git('init', '-q', '--bare', str(t / 'mirrors/no-origin.git'))
             git('clone', '-q', '-b', 'master', str(t / 'work'), str(t / 'linux'))   # the user's kernel
             git('-C', str(t / 'linux'), 'checkout', '-q', '-b', 'mine')
             (t / 'linux/f').write_text('mine')
@@ -611,7 +665,12 @@ class GitMirrors(unittest.TestCase):
             self.assertEqual(get_url('ssh://git@ssh.bitbucket.org/sima-ai/other.git'), str(t / 'mirrors/other.git'))
             for url in ('https://github.com/SiMa-ai/simaai-linux.git', 'https://github.com/SiMa-ai/other.git',
                         'git@github.com:SiMa-ai/simaai-linux.git', 'ssh://git@github.com/SiMa-ai/simaai-linux.git'):
-                self.assertEqual(get_url(url), url, 'GitHub is never rewritten')
+                self.assertEqual(get_url(url), url, 'GitHub is never rewritten by name')
+            self.assertEqual(get_url(uboot), str(t / 'mirrors/sima-ai-uboot.git'), 'its origin')
+            for url in ('https://github.com/SiMa-ai/plain.git', 'https://github.com/SiMa-ai/plain-docs.git'):
+                self.assertEqual(get_url(url), url, 'an origin without .git is not mapped')
+            git('clone', '-q', '-b', 'master', uboot, str(t / 'clone-uboot'))
+            self.assertEqual((t / 'clone-uboot/f').read_text(), 'x')
             self.assertEqual(get_url(LOCAL_URL), str(t / 'linux/.git'))
 
 
@@ -625,7 +684,8 @@ class Parsing(unittest.TestCase):
 
     def test_refusals(self):
         for argv, msg in ((['-p', 'linux+'], "'+'"),
-                          (['-p', 'u-boot'], 'not \'u-boot\''),
+                          (['-p', 'optee'], 'not \'optee\''),
+                          (['-p', 'troot'], 'not \'troot\''),
                           (['-p', 'linux', '-g', 'frequent'], 'always builds with -g all'),
                           (['-p', 'linux', '--kernel-ref', 'a b'], 'is not a branch name'),
                           (['-p', 'linux', '--kernel-ref=-x'], 'is not a branch name'),
@@ -925,7 +985,8 @@ class Orchestration(unittest.TestCase):
                     'BUILD_TYPE': 'custom', 'PIB_PACKAGE_JOBS': '2', 'FAKE_SBP_LOG': str(self.log),
                     'GIT_CONFIG_SYSTEM': str(self.gitconfig), 'GIT_CONFIG_GLOBAL': '/dev/null',
                     'PIB_KERNEL_SRC_URL': LOCAL_URL, 'PIB_PACKAGE_SETUP': '1',
-                    'DEBFULLNAME': 'PIB local build', 'DEBEMAIL': 'pib-package@localhost'}  # sbp/setup.sh's
+                    'DEBFULLNAME': 'PIB local build', 'DEBEMAIL': 'pib-package@localhost',  # sbp/setup.sh's
+                    'REPO_PULL': 'http://localhost/deb/custom', 'PIB_SIMA_APT_URL': 'https://repo.sima.ai/x'}
         self.patches = [patch.dict(os.environ, self.env),
                         patch.object(sbp, 'SOURCES', base / 'sources.json'),
                         patch.object(sbp, 'BAKED_SRC', base / 'baked'),  # the image's own
@@ -938,8 +999,8 @@ class Orchestration(unittest.TestCase):
         # nothing from the developer's environment: sbp's settings come from setup.sh in the container
         for name in ('PIB_GIT_MIRRORS', 'PIB_KERNEL_SRC', 'PIB_KERNEL_URL', 'PIB_KERNEL_REF',
                      'PIB_KERNEL_SRC_HEAD', 'PIB_KERNEL_SRC_CHANGES', 'FAKE_NO_FIT', 'FAKE_UAPI',
-                     'FAKE_SBP_FAIL', 'FAKE_KV', 'REPO', 'REPO_PUSH', 'REPO_PULL', 'FIT_SIGN_KEYDIR',
-                     'FIT_SIGN_KEYNAME', 'BUILD', 'DAILY_MIRROR', 'KEY_PATH', 'GIT_CONFIG_COUNT'):
+                     'FAKE_SBP_FAIL', 'FAKE_KV', 'REPO', 'REPO_PUSH', 'ROT_KEY', 'FIT_SIGN_KEYDIR',
+                     'FIT_SIGN_KEYNAME', 'BUILD', 'DAILY_MIRROR', 'KEY_PATH', 'GIT_CONFIG_COUNT', 'FAKE_NO_UBOOT'):
             os.environ.pop(name, None)
         self.cwd = os.getcwd()
 
@@ -973,6 +1034,81 @@ class Orchestration(unittest.TestCase):
     @staticmethod
     def debs(ws):
         return sorted(p.name for p in (ws / 'custom-debs').glob('*.deb'))
+
+    @staticmethod
+    def rot_key(ws, curve='secp384r1'):
+        subprocess.run(['openssl', 'ecparam', '-name', curve, '-genkey', '-noout', '-out', ws / 'keys/rot-key.pem'],
+                       check=True, capture_output=True)
+
+    def test_uboot_builds_with_the_customers_fit_key(self):
+        ws = workspace(self.base, 'palette')  # U-Boot is public: no mirror
+        calls = self.pib_package(ws, '-p', 'u-boot-modalix')
+        self.assertEqual([c['args'] for c in calls], [['package', '-p', 'u-boot-modalix', '-t', 'clean+', '-g', 'all']])
+        self.assertEqual((calls[0]['keyname'], calls[0]['REPO'], calls[0]['ROT_KEY']), ('pib', 'http://localhost', None))
+        self.assertTrue((Path(calls[0]['keydir']) / 'pib.crt').samefile(ws / 'keys/fit-signing.crt'))
+        self.assertEqual(self.debs(ws), ['u-boot-modalix_3.0.0_arm64.deb'])
+        tree = self.base / 'vol/tree/configs/packages'
+        for b in sbp.BOOT:  # sbp's own configs and package list, as for the kernel
+            self.assertEqual((tree / sbp.CONFIGS[b]).read_text(), (self.src / 'configs/packages' / sbp.CONFIGS[b]).read_text())
+        self.assertEqual((tree / 'packages-frequent.yaml').read_text(), FREQUENT)
+        calls = self.pib_package(ws, '-p', 'uboot,linux')
+        self.assertEqual([c['args'][2] for c in calls],
+                         ['linux-modalix', 'smifb-modalix,lttng-modules-modalix', 'u-boot-modalix'])
+        with patch.dict(os.environ, FAKE_KV='6.19.0'):  # sbp's repo keeps a kernel this image does not install
+            self.assertIn('left out of the image', dies(self.pib_package, ws, '-p', 'linux', '--kernel-ref', 'develop'))
+        self.pib_package(ws, '-p', 'u-boot')  # U-Boot alone never checks the kernel
+        self.assertEqual(self.pib_package(ws, '-p', 'u-boot', '--dry-run')[0]['args'][-1], '--dry-run')
+        with patch.dict(os.environ, FAKE_SBP_FAIL='1'):
+            self.assertIn('sbp failed', dies(self.pib_package, ws, '-p', 'u-boot'))
+
+    def test_uboot_refusals_before_any_build(self):
+        ws = workspace(self.base, 'palette')
+        self.rot_key(ws)
+        self.assertIn('-t is for the kernel', dies(self.pib_package, ws, '-p', 'u-boot', '-t', 'build'))
+        (ws / 'keys/fit-signing.crt').unlink()
+        self.assertIn('fit-signing', dies(self.pib_package, ws, '-p', 'u-boot'))
+        listed = self.src / 'configs/packages/packages-frequent.yaml'
+        for b in sbp.BOOT:  # sbp's package configs without U-Boot's, then ATF's: no recipe, or not listed
+            config = self.src / 'configs/packages' / sbp.CONFIGS[b]
+            text = config.read_text()
+            config.unlink()
+            self.assertIn(f'have no {sbp.CONFIGS[b]}', dies(self.pib_package, ws, '-p', 'atf'))
+            config.write_text(text)
+            listed.write_text(FREQUENT.replace(f'- ${{package:{sbp.CONFIGS[b]}', f'# - ${{package:{sbp.CONFIGS[b]}'))
+            self.assertIn(f'have no {sbp.CONFIGS[b]}', dies(self.pib_package, ws, '-p', 'atf'))
+            listed.write_text(FREQUENT)
+        self.assertFalse(self.log.exists(), 'sbp never ran')
+
+    def test_atf_builds_with_the_rot_key_after_its_uboot(self):
+        ws = workspace(self.base, 'palette')
+        self.rot_key(ws)
+        out, calls = self.printed(ws, '-p', 'atf-modalix')
+        self.assertTrue(any('building u-boot with it' in ln for ln in out), out)
+        self.assertEqual([c['args'] for c in calls], [['package', '-p', n, '-t', 'clean+', '-g', 'all']
+                                                      for n in ('u-boot-modalix', 'atf-modalix')])
+        for c in calls:  # OP-TEE, which ATF packs, from SiMa.ai's repo; sbp builds no Build-Depends
+            self.assertEqual((c['REPO'], c['REPO_PULL'], c['keyname'], c['ROT_KEY']),
+                             ('http://localhost', 'http://localhost/deb/custom,https://repo.sima.ai/x', 'pib',
+                              str(ws / 'keys/rot-key.pem')))
+        self.assertEqual(self.debs(ws), ['atf-modalix_3.0.0_arm64.deb', 'u-boot-modalix_3.0.0_arm64.deb'])
+        calls = self.pib_package(ws, '-p', 'linux,atf')
+        self.assertEqual([c['args'][2] for c in calls], ['linux-modalix', 'smifb-modalix,lttng-modules-modalix',
+                                                         'u-boot-modalix', 'atf-modalix'])
+
+    def test_atf_refusals_before_any_build(self):
+        ws = workspace(self.base, 'palette')
+        self.assertIn('rot-key.pem is missing', dies(self.pib_package, ws, '-p', 'atf'))
+        self.rot_key(ws, 'prime256v1')
+        self.assertIn('secp384r1', dies(self.pib_package, ws, '-p', 'atf'))
+        (ws / 'keys/rot-key.pem').write_text('junk')
+        self.assertIn('unencrypted secp384r1', dies(self.pib_package, ws, '-p', 'atf'))
+        self.assertFalse(self.log.exists(), 'sbp never ran')
+
+    def test_a_missing_uboot_stops_before_custom_debs(self):
+        ws = workspace(self.base, 'palette')
+        with patch.dict(os.environ, FAKE_NO_UBOOT='1'):
+            self.assertIn('lacks u-boot-modalix', dies(self.pib_package, ws, '-p', 'u-boot'))
+        self.assertEqual(self.debs(ws), [])
 
     def test_refuses_to_run_without_its_setup(self):
         """Inside pib shell, or anywhere sbp/setup.sh did not run, sbp would use its own defaults and
@@ -1208,6 +1344,12 @@ class Orchestration(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             self.pib_package(ws, '-p', 'smifb')
         self.assertIn('build the kernel first', str(e.exception.code))
+
+    def test_securepalette_kernel_brings_its_modules(self):
+        ws = workspace(self.base, 'securepalette')  # it installs simaai-palette too
+        calls = self.pib_package(ws, '-p', 'linux', '--dry-run')
+        self.assertEqual([c['args'][:3] for c in calls], [['package', '-p', 'linux-modalix'],
+                         ['package', '-p', 'smifb-modalix,lttng-modules-modalix']])
 
     def test_needs_a_workspace(self):
         (self.base / 'empty').mkdir()
@@ -1478,13 +1620,9 @@ class Orchestration(unittest.TestCase):
         self.assertEqual([n for n in self.debs(ws) if n.startswith('smifb-')], [])
 
     def test_refusals_before_any_build(self):
-        ws = workspace(self.base, 'securepalette')
-        self.assertIn('securepalette', dies(self.pib_package, ws, '-p', 'linux'))
-        ws2 = self.base / 'ws2'
-        shutil.copytree(ws, ws2)
-        (ws2 / 'image.yaml').write_text('base: palette\ntarget: modalix\nrelease: 3.0.0\nversion: 3.0.0.1\n')
+        ws = workspace(self.base)
         (self.base / 'sources.json').write_text(json.dumps({**SOURCES, 'release': '3.0.1'}))
-        self.assertIn('pins sources for 3.0.1', dies(self.pib_package, ws2, '-p', 'linux'))
+        self.assertIn('pins sources for 3.0.1', dies(self.pib_package, ws, '-p', 'linux'))
         self.assertFalse(self.log.exists(), 'sbp never ran')
 
     def test_custom_debs_change_only_when_everything_checks_out(self):

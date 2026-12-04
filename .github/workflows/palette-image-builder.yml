@@ -109,7 +109,7 @@ jobs:
           # the container is named after the volume (host/pib): stop it first, or the volume stays
           trap 'docker rm -f "$PIB_PACKAGE_CHECK_VOLUME" > /dev/null 2>&1 || true
                 docker volume rm -f "$PIB_PACKAGE_CHECK_VOLUME" > /dev/null 2>&1 || true' EXIT
-          # pib package, through the launcher, builds stand-ins for the kernel and smifb
+          # pib package, through the launcher, builds stand-ins for the kernel, smifb, U-Boot and ATF
           # (ci/sbp-fixture: recipes shaped like the real ones, sources that build in seconds)
           # with the image's own sbp, and the check reads what reaches custom-debs/.
           python3 "$GITHUB_WORKSPACE/palette-image-builder/ci/check-sbp-build.py" \

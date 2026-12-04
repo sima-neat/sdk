@@ -158,7 +158,32 @@ systemctl --root="$1" enable my-app.service
 
 사용자 지정 Debian 패키지는 `image.yaml`의 `debs.key`로 검증할 수 있는 분리 서명이 필요합니다. `pib sign-debs`는 생성한 Debian 서명 키를 사용합니다. 기존 GPG 서명 정보를 쓰려면 공개 키를 `keys/debs-signing.asc`로 내보내고 외부에서 패키지를 서명한 뒤 빌드 전에 `pib verify-debs`를 실행하세요.
 
-커널 패키지는 특별 취급됩니다. `configs/images/image-params.yaml`에 있는 릴리스 커널 패키지 이름을 유지하세요. PIB가 자동 선택하며 설치된 커널은 하나여야 합니다. `pib package`는 SiMa의 커널 소스나 사용자의 커널 소스로 이러한 패키지를 빌드합니다. [커널 빌드](#building-the-kernel)를 참조하세요. 로컬 tRoot, ATF (Arm Trusted Firmware), U-Boot 교체 패키지는 거부합니다. 패키지 U-Boot는 `fip.bin` 내부 U-Boot와 일치해야 합니다.
+커널 패키지는 특별 취급됩니다. `configs/images/image-params.yaml`에 있는 릴리스 커널 패키지 이름을 유지하세요. PIB가 자동 선택하며 설치된 커널은 하나여야 합니다. `pib package`는 SiMa의 커널 소스나 사용자의 커널 소스로 이러한 패키지를 빌드합니다. [커널 빌드](#building-the-kernel)를 참조하세요.
+
+### 사용자 부트 펌웨어
+
+사용자 키로 빌드한 U-Boot와 ATF(Arm Trusted Firmware)로 부팅할 수 있습니다. 미리 빌드한 `u-boot-<target>` 및 `atf-<target>` 패키지를 `custom-debs/`에 넣고 다른 사용자 패키지처럼 `pib sign-debs`로 서명하거나, `pib package`로 빌드하세요(아래 참조).
+
+- 사용자 U-Boot에는 함께 빌드한 사용자 ATF가 필요합니다. 보드는 ATF의 `fip.bin` 안에 있는 U-Boot를 실행하며, 이미지의 `/boot/u-boot.bin`은 그 사본이어야 합니다.
+- tRoot는 항상 SiMa.ai 저장소에서 가져옵니다. 사용자 tRoot 패키지는 거부합니다.
+- `securepalette`에서도 사용할 수 있지만, SiMa.ai의 보안 tRoot는 자신이 앵커로 삼는 ROT 키(`/boot/secure/rotpk.hash`)로 서명된 `fip.bin`만 부팅합니다. 그 키를 `keys/rot-key.pem`으로 하여 ATF를 빌드하세요. 다른 키로 서명된 `fip.bin`은 `pib build`가 거부합니다.
+
+#### U-Boot 및 ATF 빌드
+
+`pib package`는 U-Boot를 FIT 키로, ATF를 ROT 키로 빌드합니다. ATF의 `fip.bin`은 U-Boot를 BL33으로 포함하므로 `-p atf`는 같은 실행에서 U-Boot를 먼저 빌드합니다. `https://github.com/SiMa-ai/sima-ai-uboot.git`와 `https://github.com/SiMa-ai/soc-simaai-atf.git`의 Release 3.0 커밋을 빌드하며, 이 커밋은 계속 바뀌는 `master`가 아니라 각 레시피의 `commit-id`로 고정됩니다(레시피는 커널 레시피와 함께 패키지 설정에 있습니다). 따라서 키를 다루는 코드는 검토를 거친 바로 그 코드입니다. 빌드에 필요한 항목:
+
+| 항목 | 위치 |
+|---|---|
+| `fit-signing.key`, `fit-signing.crt`(`pib keys fit`) | `<workspace>/keys/`. U-Boot가 공개 키를 포함합니다 |
+| `rot-key.pem`: 암호화되지 않은 ECDSA P-384 개인 키(ATF) | `<workspace>/keys/`. `fip.bin`에 서명합니다 |
+
+```bash
+pib keys fit
+openssl ecparam -name secp384r1 -genkey -noout -out keys/rot-key.pem
+pib package -p linux,atf
+```
+
+`.deb` 파일은 `custom-debs/`에 생성됩니다.
 
 `swu.description`과 `swu.script`는 업데이트 절차를 바꿀 수 있습니다. 먼저 `configs/images/files/`의 릴리스 기본값을 복사하세요. 버전/하드웨어 호환성 자리표시자, 해시, 필수 부팅/SBOM (software bill of materials) 항목을 유지합니다. 이 스크립트는 설치할 때 보드에서 실행되므로 복구 가능한 보드에서 변경 사항을 테스트하세요.
 
@@ -166,7 +191,7 @@ systemctl --root="$1" enable my-app.service
 
 ## 커널 빌드
 
-`pib package`는 내장 패키지 빌드 도구를 사용해 SiMa의 공개 커널 소스나 사용자의 커널 소스로 Modalix 커널을 빌드하고, 커널의 Debian 패키지를 `custom-debs/`에 넣습니다. palette 프로젝트에서는 palette 이미지에 포함되는 커널 모듈 패키지인 smifb와 lttng-modules도 해당 커널에 맞춰 다시 빌드합니다. PIB 이미지에는 이러한 빌드에 사용하는 ARM64 크로스 툴체인이 포함되어 있어, 이미지가 약 0.6 GB 더 커집니다.
+`pib package`는 내장 패키지 빌드 도구를 사용해 SiMa의 공개 커널 소스나 사용자의 커널 소스로 Modalix 커널을 빌드하고, 커널의 Debian 패키지를 `custom-debs/`에 넣습니다. palette 및 securepalette 프로젝트에서는 palette 이미지에 포함되는 커널 모듈 패키지인 smifb와 lttng-modules도 해당 커널에 맞춰 다시 빌드합니다. `securepalette`에서는 `pib package -p linux,u-boot,atf`로 함께 빌드하세요. U-Boot가 커널의 FIT 키를 요구해야 합니다. PIB 이미지에는 이러한 빌드에 사용하는 ARM64 크로스 툴체인이 포함되어 있어, 이미지가 약 0.6 GB 더 커집니다.
 
 ```bash
 pib keys fit

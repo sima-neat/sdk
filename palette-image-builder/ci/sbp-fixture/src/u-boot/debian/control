@@ -1,0 +1,15 @@
+Source: u-boot-modalix
+Section: embedded
+Priority: optional
+Maintainer: pib package CI <pib-package@localhost>
+Build-Depends:
+# Host deps
+ debhelper-compat (= 13),
+ openssl,
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: u-boot-modalix
+Architecture: arm64
+Description: U-Boot stand-in for CI's real-sbp build of pib package
+ A u-boot.bin naming its commit and carrying the FIT key's public half.

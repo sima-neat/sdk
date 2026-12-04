@@ -6,9 +6,9 @@
 The unit tests run pib package against a stand-in for sbp, and check-sbp-start.py only starts
 the real one. This builds with the real one, as a user does: the launcher starts pib package,
 which runs the image's sbp (elxr/pkgbuild) with the image's package configs (elxr/configs/packages),
-except that stand-ins (sbp-fixture/) replace the kernel, smifb and lttng-modules recipes. The
-stand-ins have the real recipes' shapes but build in seconds. The checks read what reaches
-custom-debs/:
+except that stand-ins (sbp-fixture/) replace the kernel, smifb, lttng-modules, U-Boot and ATF
+recipes. The stand-ins have the real recipes' shapes but build in seconds. The checks read what
+reaches custom-debs/:
 
 1. -p linux: sbp builds the kernel stand-in from PIB_KERNEL_SRC as it builds the kernel
    (simaai.makefile, bindeb-pkg) and publishes linux-image, linux-headers and linux-libc-dev
@@ -23,6 +23,8 @@ custom-debs/:
    count from BUILD), with headers naming the new commit; smifb, built for the old one, leaves.
 5. A commit that breaks the build, then one that mends it: the failure changes nothing in
    custom-debs/ and uses up 3, so the kernel is 6.18.3-4.
+6. -p atf: U-Boot first, carrying keys/fit-signing.crt's public key, then ATF: fip.bin packs
+   SiMa.ai's OP-TEE and that U-Boot, signed with keys/rot-key.pem.
 
 Needs Docker and the network, as pib package does: its set-up runs apt-get update, each -p linux
 fetches SiMa.ai's linux-libc-dev for the uapi report (only a warning if it cannot), and on amd64
@@ -51,12 +53,15 @@ KERNEL = sorted((f'linux-headers-{RELEASE}', f'linux-image-{RELEASE}', 'linux-li
 HEADER = f'usr/src/linux-headers-{RELEASE}/include/pib-fixture.h'  # names the kernel stand-in's commit
 SMIFB = 'smifb-modalix'
 OBJECT = f'lib/modules/{RELEASE}/extra/pib-fixture.o'  # what the smifb stand-in installs
+UBOOT, ATF = 'u-boot-modalix', 'atf-modalix'
 EM_AARCH64 = 183
 # sbp/setup.sh exports DEBFULLNAME, and the kernel's packaging takes it for its Maintainer
 BUILT_HERE = re.search(r'export DEBFULLNAME="([^"]+)"', (HERE.parent / 'sbp/setup.sh').read_text())[1]
 # The image's own sbp and package configs (elxr/pkgbuild, elxr/configs/packages); stand-ins replace these
 SBP_SRC = '/usr/share/pib/sbp-src'
-STAND_INS = ('kernel', 'smifb', 'lttng-modules')
+STAND_INS = ('kernel', 'smifb', 'lttng-modules', 'u-boot', 'atf')
+BOOT = ('u-boot', 'atf')  # stand-ins served through PIB_GIT_MIRRORS, like smifb
+KEY_VARS = re.compile(r'^ *- ((?:FIT_SIGN_\w+|ROT_KEY)=.*)$', re.M)  # what pib package hands U-Boot and ATF
 CALL_TIMEOUT = 15 * 60  # seconds; a pib call here takes well under a minute
 
 
@@ -122,7 +127,7 @@ def digests(ws):
 
 
 def build(launcher, image, volume, container, tmp):
-    # sbp and its package configs: the image's own, with the stand-ins in place of three recipes
+    # sbp and its package configs: the image's own, with the stand-ins in place of five recipes
     tree = tmp / 'sbp'
     tree.mkdir()
     r = subprocess.run(['docker', 'run', '--rm', '--entrypoint', 'tar', image, '-C', SBP_SRC, '-cf', '-',
@@ -133,6 +138,10 @@ def build(launcher, image, volume, container, tmp):
     packages = tree / 'configs/packages'
     check((packages / 'kernel/populate_build.sh').is_file(), f'{image} has no kernel/populate_build.sh')
     populate = (packages / 'kernel/populate_build.sh').read_bytes()  # the kernel recipe's numbering
+    for d in BOOT:  # the stand-ins must take the keys in the variables the real recipes name
+        real, stand_in = ((p / d / f'{d}.yaml').read_text() for p in (packages, FIXTURE / 'configs/packages'))
+        check(KEY_VARS.findall(real) == KEY_VARS.findall(stand_in),
+              f'{d}/{d}.yaml passes {KEY_VARS.findall(real)}, its stand-in {KEY_VARS.findall(stand_in)}')
     for d in STAND_INS:
         shutil.rmtree(packages / d, ignore_errors=True)
         shutil.copytree(FIXTURE / 'configs/packages' / d, packages / d)
@@ -142,13 +151,17 @@ def build(launcher, image, volume, container, tmp):
     shutil.copytree(FIXTURE / 'src/linux', linux)
     git(linux, 'init', '-q', '-b', 'master')
     k1 = commit(linux, 'the kernel stand-in')
-    # the smifb stand-in: a bare mirror, as SiMa.ai's private repositories are served (PIB_GIT_MIRRORS)
-    smifb = tmp / 'smifb'
-    shutil.copytree(FIXTURE / 'src/smifb', smifb)
-    git(smifb, 'init', '-q', '-b', 'master')
-    commit(smifb, 'the smifb stand-in')
-    subprocess.run(['git', 'clone', '-q', '--bare', str(smifb), str(tmp / 'mirrors/pib-fixture-smifb.git')],
-                   check=True, capture_output=True)
+    # the smifb, U-Boot and ATF stand-ins: bare mirrors of their recipes' own urls (remote.origin.url)
+    heads = {}
+    for name in ('smifb', *BOOT):
+        src = tmp / name
+        shutil.copytree(FIXTURE / 'src' / name, src)
+        git(src, 'init', '-q', '-b', 'master')
+        heads[name] = commit(src, f'the {name} stand-in')
+        url = re.search(r'(?m)^  url: (\S+)$', (packages / name / f'{name}.yaml').read_text())[1]
+        mirror = tmp / 'mirrors' / url.rsplit('/', 1)[1]
+        subprocess.run(['git', 'clone', '-q', '--bare', str(src), str(mirror)], check=True, capture_output=True)
+        git(mirror, 'config', 'remote.origin.url', url)
     ws = tmp / 'ws'
     ws.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith(('PIB_KERNEL_', 'PIB_CONFIGS'))}
@@ -245,6 +258,32 @@ def build(launcher, image, volume, container, tmp):
     check(version == '6.18.3-4', f'after a failed build the kernel is {version}, not 6.18.3-4 '
           '(3 went to the failed build)')
 
+    # 6. ATF, after the U-Boot it packs, each signed with the workspace's own key
+    rot = ws / 'keys/rot-key.pem'
+    subprocess.run(['openssl', 'ecparam', '-name', 'secp384r1', '-genkey', '-noout', '-out', str(rot)],
+                   check=True, capture_output=True)
+    out = pib('package', '-p', 'atf')
+    check('building u-boot with it' in out, 'pib package -p atf did not build U-Boot with it')
+    have = debs(ws)
+    check(UBOOT in have and ATF in have, f'custom-debs/ holds {sorted(have)}, not {UBOOT} and {ATF}')
+    uboot = payload(have[UBOOT][0], 'boot/u-boot.bin')
+    fit_pub = subprocess.run(['openssl', 'x509', '-in', str(ws / 'keys/fit-signing.crt'), '-noout', '-pubkey'],
+                             check=True, capture_output=True).stdout
+    check(uboot == heads['u-boot'].encode() + b'\n' + fit_pub,
+          f"{UBOOT}'s u-boot.bin is not commit {heads['u-boot']} with keys/fit-signing.crt's public key")
+    fip = tmp / 'fip'
+    fip.mkdir()
+    subprocess.run(['tar', '-C', str(fip), '-xf', '-'], input=payload(have[ATF][0], 'boot/fip.bin'),
+                   check=True, capture_output=True)
+    check((fip / 'bl33.bin').read_bytes() == uboot, f"{ATF}'s fip.bin does not pack the U-Boot built before it")
+    check((fip / 'bl32.bin').stat().st_size > 0, f"{ATF}'s fip.bin packs no OP-TEE from SiMa.ai's repo")
+    (fip / 'signed').write_bytes((fip / 'bl32.bin').read_bytes() + uboot)
+    subprocess.run(['openssl', 'pkey', '-in', str(rot), '-pubout', '-out', str(fip / 'rot.pub')], check=True,
+                   capture_output=True)
+    r = subprocess.run(['openssl', 'dgst', '-sha384', '-verify', str(fip / 'rot.pub'), '-signature',
+                        str(fip / 'fip.sig'), str(fip / 'signed')], capture_output=True)
+    check(r.returncode == 0, f"{ATF}'s fip.bin is not signed with keys/rot-key.pem")
+
 
 def main(launcher):
     image = os.environ.get('PIB_IMAGE')
@@ -274,8 +313,8 @@ def main(launcher):
         subprocess.run(['docker', 'rm', '-f', container], capture_output=True)
         subprocess.run(['docker', 'volume', 'rm', '-f', volume], capture_output=True)
         shutil.rmtree(tmp, ignore_errors=True)
-    print("pib package built the kernel and smifb stand-ins with the image's own sbp: numbering, module "
-          'headers, rebuilds and a failed build all check out')
+    print("pib package built the kernel, smifb, U-Boot and ATF stand-ins with the image's own sbp: "
+          'numbering, module headers, rebuilds, a failed build and the boot firmware keys all check out')
     return 0
 
 

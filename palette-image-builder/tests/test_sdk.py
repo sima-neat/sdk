@@ -218,6 +218,17 @@ class ElxrCopies(unittest.TestCase):
                     if not re.search(r'^ +commit-id: [0-9a-f]{40} *$', p.read_text(), re.M)]
         self.assertEqual(unpinned, ['elxr/configs/packages/kernel/linux.yaml'])
 
+    def test_every_fetched_source_but_the_kernel_is_pinned_to_a_commit(self):
+        """pib package pins the kernel per run; the rest (U-Boot and ATF see the keys) build a fixed commit."""
+        import re
+        recipes = sorted(p for p in (ROOT / 'elxr/configs/packages').rglob('*.yaml')
+                         if re.search(r'^ +url: ', p.read_text(), re.M))
+        self.assertIn(ROOT / 'elxr/configs/packages/atf/atf.yaml', recipes)
+        self.assertIn(ROOT / 'elxr/configs/packages/u-boot/u-boot.yaml', recipes)
+        unpinned = [p.relative_to(ROOT).as_posix() for p in recipes
+                    if not re.search(r'^ +commit-id: [0-9a-f]{40} *$', p.read_text(), re.M)]
+        self.assertEqual(unpinned, ['elxr/configs/packages/kernel/linux.yaml'])
+
 
 if __name__ == '__main__':
     unittest.main()

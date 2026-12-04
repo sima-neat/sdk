@@ -9,6 +9,8 @@ options:
   codename: ${include:simaai-palette/codename}
   url: https://github.com/SiMa-ai/sima-ai-uboot.git
   branch: master
+  # SiMa.AI Release 3.0 plus its PIB debian/. The build holds the FIT key: move this pin only after review.
+  commit-id: 856f154218aa2afef65b8a9e46d975d0be32ce0c
   env_extra:
   - FIT_SIGN_KEYDIR=${oc.env:FIT_SIGN_KEYDIR}
   - FIT_SIGN_KEYNAME=${oc.env:FIT_SIGN_KEYNAME}

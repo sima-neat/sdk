@@ -158,7 +158,32 @@ systemctl --root="$1" enable my-app.service
 
 自訂 Debian 套件需要可由 `image.yaml` 的 `debs.key` 接受的分離式簽章。`pib sign-debs` 使用產生的 Debian 簽署金鑰。若使用既有 GPG 身分，將公開金鑰匯出到 `keys/debs-signing.asc`，於外部簽署套件，並在建置前執行 `pib verify-debs`。
 
-核心套件另有規則：保留 `configs/images/image-params.yaml` 中的版本核心套件名稱。PIB 會自動選取，且只能安裝一個核心。`pib package` 會從 SiMa 的核心原始碼或您自己的原始碼建置這類套件，請參閱[建置核心](#building-the-kernel)。本機替換的 tRoot、ATF (Arm Trusted Firmware)、U-Boot 套件會被拒絕。套件的 U-Boot 必須與 `fip.bin` 中的內容相符。
+核心套件另有規則：保留 `configs/images/image-params.yaml` 中的版本核心套件名稱。PIB 會自動選取，且只能安裝一個核心。`pib package` 會從 SiMa 的核心原始碼或您自己的原始碼建置這類套件，請參閱[建置核心](#building-the-kernel)。
+
+### 自有開機韌體
+
+您可以用自己的金鑰建置的 U-Boot 與 ATF (Arm Trusted Firmware) 開機：將預先建置的 `u-boot-<target>` 與 `atf-<target>` 套件放入 `custom-debs/`，並像其他自訂套件一樣以 `pib sign-debs` 簽署，或以 `pib package` 建置（見下文）。
+
+- 自訂 U-Boot 需要與其一起建置的自訂 ATF：開發板執行的是 ATF `fip.bin` 內的 U-Boot，映像檔的 `/boot/u-boot.bin` 必須是該副本。
+- tRoot 一律來自 SiMa.ai 的儲存庫；自訂 tRoot 套件會被拒絕。
+- `securepalette` 也接受它們，但 SiMa.ai 的安全 tRoot 只會啟動以其錨定之 ROT 金鑰（`/boot/secure/rotpk.hash`）簽署的 `fip.bin`：請以該金鑰作為 `keys/rot-key.pem` 建置 ATF。以其他金鑰簽署的 `fip.bin` 會被 `pib build` 拒絕。
+
+#### 建置 U-Boot 與 ATF
+
+`pib package` 以您的 FIT 金鑰建置 U-Boot，以 ROT 金鑰建置 ATF。ATF 的 `fip.bin` 將 U-Boot 作為 BL33 包含在內，因此 `-p atf` 會在同一次執行中先建置 U-Boot。分別建置 `https://github.com/SiMa-ai/sima-ai-uboot.git` 與 `https://github.com/SiMa-ai/soc-simaai-atf.git` 的 Release 3.0 提交，由各自配方中的 `commit-id` 固定（配方與核心配方同在套件設定中），而非持續變動的 `master`：接觸您金鑰的程式碼，就是經過審查的程式碼。建置需要：
+
+| 項目 | 位置 |
+|---|---|
+| `fit-signing.key`、`fit-signing.crt`（`pib keys fit`） | `<workspace>/keys/`；U-Boot 內含公鑰 |
+| `rot-key.pem`，未加密的 ECDSA P-384 私鑰（ATF） | `<workspace>/keys/`；用來簽署 `fip.bin` |
+
+```bash
+pib keys fit
+openssl ecparam -name secp384r1 -genkey -noout -out keys/rot-key.pem
+pib package -p linux,atf
+```
+
+`.deb` 會產生在 `custom-debs/`。
 
 自訂 `swu.description` 與 `swu.script` 可取代更新指示。請先複製 `configs/images/files/` 的版本預設值，保留版本／硬體相容性預留位置、雜湊與必要開機／SBOM (software bill of materials) 成員。這些指令碼在安裝時於開發板執行，請在可復原的板子測試變更。
 
@@ -166,7 +191,7 @@ systemctl --root="$1" enable my-app.service
 
 ## 建置核心
 
-`pib package` 使用 內附的套件建置工具，從 SiMa 公開的核心原始碼或您自己的原始碼建置 Modalix 核心，並將核心的 Debian 套件放入 `custom-debs/`。對於 palette 專案，它也會針對該核心重新建置 palette 映像所含的核心模組套件 smifb 與 lttng-modules。PIB 映像內含這些建置所用的 ARM64 交叉工具鏈，使映像大小增加約 0.6 GB。
+`pib package` 使用 內附的套件建置工具，從 SiMa 公開的核心原始碼或您自己的原始碼建置 Modalix 核心，並將核心的 Debian 套件放入 `custom-debs/`。對於 palette 與 securepalette 專案，它也會針對該核心重新建置 palette 映像所含的核心模組套件 smifb 與 lttng-modules。對於 `securepalette`，請以 `pib package -p linux,u-boot,atf` 一起建置：U-Boot 必須要求核心的 FIT 金鑰。PIB 映像內含這些建置所用的 ARM64 交叉工具鏈，使映像大小增加約 0.6 GB。
 
 ```bash
 pib keys fit
