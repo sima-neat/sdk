@@ -107,7 +107,8 @@ for (const asset of manifest.assets || []) {
 const images = path.join(site, 'static/img');
 fs.mkdirSync(images, {recursive: true});
 fs.copyFileSync(path.join(repo, 'images/simaai_logo.png'), path.join(images, 'simaai-logo.png'));
-fs.writeFileSync(path.join(site, 'static/CNAME'), manifest.hostname + '\n');
-// noIndex covers HTML pages; the root robots.txt also excludes the preview.
-fs.writeFileSync(path.join(site, 'static/robots.txt'), 'User-agent: *\nDisallow: /staging-preview/\n');
+if (manifest.preview) fs.rmSync(path.join(site, 'static/CNAME'), {force: true});
+else fs.writeFileSync(path.join(site, 'static/CNAME'), manifest.hostname + '\n');
+// Staging also sends noindex at the edge; do not block crawlers from seeing it.
+fs.writeFileSync(path.join(site, 'static/robots.txt'), 'User-agent: *\nAllow: /\n');
 console.log(`Prepared ${manifest.documents.length} allowed documents in ${locales.length} languages.`);
