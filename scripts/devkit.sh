@@ -139,8 +139,9 @@ if not owned:
 
 # Trigger x-systemd.automount only for the matching control-plane export. Do not
 # touch a potentially offline CloudEx share before its helper can inspect it.
+# Traverse into the directory: stat of /workspace itself does not trigger autofs.
 try:
-    probe = subprocess.Popen(["stat", "--format=%F", "--", "/workspace"],
+    probe = subprocess.Popen(["stat", "--format=%F", "--", "/workspace/."],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         probe_status = probe.wait(timeout=8)

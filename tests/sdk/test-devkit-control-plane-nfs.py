@@ -20,19 +20,35 @@ MOUNT = '/workspace ' + EXPECTED + ' nfs4\n'
 class Reuse(unittest.TestCase):
     def check(self, *, fstab=FSTAB, mount=MOUNT, uid=0, mode=0o644,
               mount_code=0, probe_code=0, stat_error=None, findmnt_error=None,
-              probe_timeout=False, unkillable=False, read_error=None, file_type=stat.S_IFREG):
+              probe_timeout=False, unkillable=False, read_error=None, file_type=stat.S_IFREG,
+              inactive_automount=False):
         info = SimpleNamespace(st_uid=uid, st_mode=file_type | mode)
         probe = MagicMock()
         probe.wait.side_effect = [subprocess.TimeoutExpired('stat', 8),
                                  subprocess.TimeoutExpired('stat', 1) if unkillable else 0] if probe_timeout else None
         probe.wait.return_value = probe_code
         result = SimpleNamespace(returncode=mount_code, stdout=mount)
+        activated = False
+
+        def complete_probe(timeout):
+            nonlocal activated
+            # stat of the mount point itself does not cross an autofs trap.
+            activated = popen.call_args.args[0][-1] == '/workspace/.'
+            return probe_code
+
+        def inspect_mount(*args, **kwargs):
+            if inactive_automount and not activated:
+                return SimpleNamespace(returncode=1, stdout='')
+            return result
+
+        if inactive_automount:
+            probe.wait.side_effect = complete_probe
         reader = mock_open(read_data=fstab)
         reader.side_effect = read_error
         with patch('os.lstat', return_value=info, side_effect=stat_error), \
              patch('builtins.open', reader), \
              patch('subprocess.Popen', return_value=probe) as popen, \
-             patch('subprocess.run', return_value=result, side_effect=findmnt_error) as findmnt, \
+             patch('subprocess.run', side_effect=findmnt_error or inspect_mount) as findmnt, \
              patch.object(sys, 'argv', ['checker', EXPECTED]), \
              patch('sys.stderr', new_callable=io.StringIO):
             try:
@@ -45,13 +61,15 @@ class Reuse(unittest.TestCase):
     def test_matching_control_plane_mount(self):
         rc, popen, findmnt, _ = self.check()
         self.assertEqual(rc, 0)
-        self.assertEqual(popen.call_args.args[0][-1], '/workspace')
+        self.assertEqual(popen.call_args.args[0][-1], '/workspace/.')
         self.assertIn('-M', findmnt.call_args.args[0])
         self.assertIn('--nocanonicalize', findmnt.call_args.args[0])
 
     def test_automount_is_touched_then_nfs_selected(self):
-        rc, _, _, _ = self.check(mount='/workspace systemd-1 autofs\n' + MOUNT)
+        rc, _, _, probe = self.check(mount='/workspace systemd-1 autofs\n' + MOUNT,
+                                     inactive_automount=True)
         self.assertEqual(rc, 0)
+        probe.wait.assert_called_once_with(timeout=8)
 
     def test_nfs3_is_also_accepted(self):
         self.assertEqual(self.check(mount=MOUNT.replace('nfs4', 'nfs'))[0], 0)
