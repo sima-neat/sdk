@@ -164,7 +164,8 @@ def docker_arguments(arguments, environment=None, directory=None, interactive=No
     if hasattr(os, 'getuid'):
         args += ['-e', f'PIB_UID={os.getuid()}', '-e', f'PIB_GID={os.getgid()}']
     signing = verb == 'sign' or (verb == 'build' and '--sign' in arguments)
-    variables = ['PIB_CREDENTIALS'] if verb == 'build' else []
+    variables = ['PIB_CREDENTIALS', 'PIB_AIC_LICENSE', 'PIB_AICTOOL', 'PIB_AIC_HW_CFG', 'PIB_AIC_SW_CFG',
+                 'PIB_AIC_APP_CFG'] if verb == 'build' else []
     if signing:
         variables += ['SWU_SIGNING_KEY', 'SWU_SIGNING_CERT']
     for variable in variables:

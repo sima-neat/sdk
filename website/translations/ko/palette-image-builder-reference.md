@@ -32,6 +32,7 @@ x86 이미지에는 에뮬레이터가 포함됩니다. 특권 PIB (Palette Imag
 |---|---|---|
 | `PIB_IMAGE` | 모든 명령 | 태그 또는 다이제스트로 설치된 컨테이너 이미지를 재정의합니다. |
 | `PIB_CREDENTIALS` | `pib build` | `root:<hash>`, `sima:<hash>` 암호 해시 파일. 미설정 시 새 이미지는 두 암호를 잠급니다. 기존 보드는 영구 오버레이에 인증 정보를 유지할 수 있습니다. |
+| `PIB_AIC_LICENSE`, `PIB_AICTOOL`, `PIB_AIC_HW_CFG`, `PIB_AIC_SW_CFG`, `PIB_AIC_APP_CFG` | `pib build`(securepalette) | 보유한 `aictool` 라이선스 파일(`dss_semc_aic.lic`)과 보유한 `aictool` 및 그 구성 파일(`dss_semc_aic_hw.cfg`, `dss_semc_aic_sw.cfg`, `dss_semc_aic_sw_app_0.cfg`). 라이선스 파일은 SiMa.ai가 배포하지 않으며, `aictool`과 구성 파일은 SiMa.ai가 NDA에 따라서만 제공합니다. `--dev` 없이 보안 tRoot의 키를 바꿀 때 다섯 개 모두 필요합니다. |
 | `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | 외부 서명 키와 인증서. 키는 `pkcs11:` URI도 가능합니다. 기본값은 프로젝트 설정이며 인증서는 이미지가 신뢰하는 CA (certificate authority)로 연결되어야 합니다. |
 | `PIB_CONFIGS` | `pib init` | 고급: 내장 설정 대신 외부 이미지 설정 디렉터리를 사용합니다. |
 | `PIB_PCSCD_DIR` | 서명 명령 | pcscd 소켓 폴더. 기본값 `/run/pcscd`. Linux 컨테이너에서 소켓에 접근할 수 있어야 합니다. |
@@ -64,6 +65,8 @@ pib build --sign
 | `pib keys init --cn NAME` | CA, SWU (software update package) 리프 인증서, Debian 서명 정보 생성 |
 | `pib keys renew --cn NAME` | 같은 CA로 리프 인증서 갱신 |
 | `pib keys fit` | `pib package`가 빌드한 커널 FIT (Flattened Image Tree) 이미지를 서명하는 키 쌍 생성 |
+| `pib keys rot` | ATF의 `fip.bin`에 서명하고 securepalette의 tRoot가 앵커로 삼는 ROT 키 생성 |
+| `pib keys troot` | securepalette의 tRoot 암호화 키(보드에 eFuse로 기록하는 키)와 이미지 키 생성 |
 | `pib package -p linux` | 커널, 그리고 palette의 커널 모듈 패키지를 `custom-debs/`에 빌드 |
 | `pib sign-debs` / `pib verify-debs` | 사용자 지정 Debian 패키지 서명/검사 |
 | `pib build [--sign] [--supplier NAME]` | 빌드하고 선택적으로 서명 및 검증 |
@@ -165,8 +168,32 @@ systemctl --root="$1" enable my-app.service
 사용자 키로 빌드한 U-Boot와 ATF(Arm Trusted Firmware)로 부팅할 수 있습니다. 미리 빌드한 `u-boot-<target>` 및 `atf-<target>` 패키지를 `custom-debs/`에 넣고 다른 사용자 패키지처럼 `pib sign-debs`로 서명하거나, `pib package`로 빌드하세요(아래 참조).
 
 - 사용자 U-Boot에는 함께 빌드한 사용자 ATF가 필요합니다. 보드는 ATF의 `fip.bin` 안에 있는 U-Boot를 실행하며, 이미지의 `/boot/u-boot.bin`은 그 사본이어야 합니다.
-- tRoot는 항상 SiMa.ai 저장소에서 가져옵니다. 사용자 tRoot 패키지는 거부합니다.
-- `securepalette`에서도 사용할 수 있지만, SiMa.ai의 보안 tRoot는 자신이 앵커로 삼는 ROT 키(`/boot/secure/rotpk.hash`)로 서명된 `fip.bin`만 부팅합니다. 그 키를 `keys/rot-key.pem`으로 하여 ATF를 빌드하세요. 다른 키로 서명된 `fip.bin`은 `pib build`가 거부합니다.
+- tRoot는 항상 SiMa.ai 저장소에서 가져옵니다. 사용자 tRoot 패키지는 거부합니다. 단, securepalette의 `troot-<target>-pib`(아래 참조)는 예외입니다.
+- `securepalette`에서도 사용할 수 있습니다. 그 tRoot는 자신이 앵커로 삼는 ROT 키(`/boot/secure/rotpk.hash`)로 서명된 `fip.bin`만 부팅합니다. 그 밖의 것은 `pib build`가 거부합니다.
+
+#### 자체 키를 사용하는 securepalette
+
+`--dev` 없이 `pib build`를 실행하면 SiMa.ai의 보안 tRoot를 자체 키로 바꿉니다. 이미지가 설치하는 `troot-<target>-secure`와 같은 릴리스의 SiMa.ai `troot-<target>-pib` 패키지를 `custom-debs/`에 넣고 `pib sign-debs`로 서명하고, `PIB_AIC_LICENSE`에 보유한 `aictool` 라이선스 파일을, `PIB_AICTOOL`에 보유한 `aictool`을, `PIB_AIC_HW_CFG`, `PIB_AIC_SW_CFG`, `PIB_AIC_APP_CFG`에 그 `dss_semc_aic_hw.cfg`, `dss_semc_aic_sw.cfg`, `dss_semc_aic_sw_app_0.cfg`를 지정한 뒤 키를 한 번 생성하세요.
+
+```bash
+pib keys rot      # keys/rot-key.pem: ATF signs fip.bin with it
+pib keys troot    # keys/troot-encryption.key and keys/troot-image.key
+```
+
+SiMa.ai 저장소에서 오는 `troot-<target>-secure` 패키지는 짝이 되는 `troot-<target>-pib`의 모든 파일의 sha256을 나열합니다. pib는 재키잉 전에 패키지를 이 목록과 대조하고, 차이가 있거나 설치된 패키지에 목록이 없으면 중단합니다.
+
+빌드는 `rot-key.pem` 공개 키의 해시를 평문 보안 boot0에 기록하고, boot0은 이미지 키로, 이미지 키를 담은 부트 레코드는 암호화 키로 암호화합니다. 암호화할 때마다 새 무작위 IV를 사용하며 SiMa.ai의 고정 IV는 사용하지 않습니다. 설치된 `boot0.be`, `troot_blob.be`, `rotpk.hash`를 교체하며, 매니페스트는 boot0을 재키잉된 것으로, 패키지 파일과 그 sha256과 함께 기록합니다. `out/<target>-tftp-boot-securepalette/troot_blob.be`가 SPI-NOR 이미지입니다. 패키지나 키가 없으면 `pib build`는 빌드 전에 중단합니다. 빌드가 끝날 때는 SiMa.ai 자체의 ROT 키, eFuse 키, 이미지 키, 목록과 일치하지 않는 패키지, 다른 릴리스의 패키지를 거부합니다.
+
+boot0에는 이미지 자체의 ATF도 들어갑니다. 빌드는 `/boot/bl1.bin`과 `/boot/fip.bin`을 boot0의 BL1 영역과 FIP 영역에 복사합니다. `fip.bin`은 BL1과 BL2가 검사하는 방식 그대로 검사합니다. `rot-key.pem`부터 내려가는 모든 인증서를 검사하고, 각 이미지를 그 인증서가 서명한 해시와 대조합니다. 이 검사가 실패하거나, 둘 중 한 파일이 비어 있거나 영역보다 크면 중단합니다.
+
+- 보드는 이 tRoot를 부팅하기 전에 `troot-encryption.key`로 eFuse가 기록되어 있어야 합니다. eFuse 기록은 별도의 공장 단계이며 pib는 수행하지 않습니다.
+- eFuse 기록과 SPI-NOR에 `troot_blob.be` 쓰기는 중간에 리셋 없이 한 세션에서 하세요.
+- eFuse를 기록한 보드는 SiMa.ai의 기본 tRoot, 업데이트 번들, 복구 이미지를 더 이상 부팅하지 않으며, boot0에 SiMa.ai의 키를 담은 `--dev` 번들도 부팅하지 않습니다.
+- `troot-encryption.key`와 `troot-image.key`는 제품 수명 동안 보관하세요. eFuse가 기록된 보드는 이 키들로 암호화된 tRoot만 부팅하며, 업데이트는 부트 레코드를 유지합니다. `rot-key.pem`은 이후 빌드와 업데이트로 교체할 수 있습니다. `pib keys`는 이 키들을 덮어쓰지 않습니다.
+- 업데이트는 boot0을 교체하고 부트 레코드를 유지하므로, 이미지 키만으로 보드가 받아들이는 boot0을 만들 수 있습니다. eFuse 키처럼 보호하세요.
+- `keys/`의 키 파일은 암호화되어 있지 않습니다. 작업 공간은 직접 관리하는 호스트에 두고 키를 백업하세요.
+- `--dev`는 SiMa.ai의 tRoot와 키를 그대로 사용합니다.
+- 재키잉에는 x86-64 호스트가 필요합니다. 암호화 도구 `aictool`은 32비트 x86 프로그램입니다. `pib build`는 검증된 `aictool`, 라이선스, 구성 파일만 실행하며, 사용자 키를 쓰도록 구성 파일의 `PKf` 및 `IK` 줄을 제거합니다. 런처는 보유한 사본을 읽기 전용으로 마운트합니다.
 
 #### U-Boot 및 ATF 빌드
 
@@ -175,11 +202,11 @@ systemctl --root="$1" enable my-app.service
 | 항목 | 위치 |
 |---|---|
 | `fit-signing.key`, `fit-signing.crt`(`pib keys fit`) | `<workspace>/keys/`. U-Boot가 공개 키를 포함합니다 |
-| `rot-key.pem`: 암호화되지 않은 ECDSA P-384 개인 키(ATF) | `<workspace>/keys/`. `fip.bin`에 서명합니다 |
+| `rot-key.pem`: 암호화되지 않은 ECDSA P-384 개인 키(`pib keys rot`) | `<workspace>/keys/`. `fip.bin`에 서명합니다 |
 
 ```bash
 pib keys fit
-openssl ecparam -name secp384r1 -genkey -noout -out keys/rot-key.pem
+pib keys rot
 pib package -p linux,atf
 ```
 

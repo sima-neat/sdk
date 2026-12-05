@@ -49,6 +49,7 @@ Set these optional variables in the host shell that runs `pib`. File paths must 
 |---|---|---|
 | `PIB_IMAGE` | All commands | Override the installed container image with an explicit image tag or digest. |
 | `PIB_CREDENTIALS` | `pib build` | File containing `root:<hash>` and `sima:<hash>` password hashes. Without it, fresh images lock both passwords; existing boards may retain credentials in their persistent overlay. |
+| `PIB_AIC_LICENSE`, `PIB_AICTOOL`, `PIB_AIC_HW_CFG`, `PIB_AIC_SW_CFG`, `PIB_AIC_APP_CFG` | `pib build` (securepalette) | Your `aictool` licence file (`dss_semc_aic.lic`), which SiMa.ai does not distribute, and your `aictool` and its configuration files (`dss_semc_aic_hw.cfg`, `dss_semc_aic_sw.cfg`, `dss_semc_aic_sw_app_0.cfg`), which SiMa.ai provides only under NDA. Re-keying the secure tRoot without `--dev` needs all five. |
 | `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | External signing key and certificate. The key can be a `pkcs11:` URI. Defaults come from the project signing configuration; the certificate must chain to the image’s trusted CA (certificate authority). |
 | `PIB_CONFIGS` | `pib init` | Advanced: use an external image configuration directory instead of bundled configurations. |
 | `PIB_PCSCD_DIR` | Signing commands | Override the Docker host’s pcscd socket directory; default `/run/pcscd`. Requires a socket accessible to the Linux container. |
@@ -85,6 +86,8 @@ The cache can contain your custom packages; keep it in your own user directory.
 | `pib keys init --cn NAME` | Generate CA, SWU (software update package) signing leaf, and Debian signing identity |
 | `pib keys renew --cn NAME` | Renew the leaf using the existing CA |
 | `pib keys fit` | Generate the key pair that signs kernel FIT images built by `pib package` |
+| `pib keys rot` | Generate the ROT key that signs ATF's `fip.bin` and that securepalette's tRoot anchors |
+| `pib keys troot` | Generate securepalette's tRoot encryption key (the one the board is fused with) and image key |
 | `pib package -p linux` | Build the kernel, and palette's kernel-module packages, into `custom-debs/` |
 | `pib sign-debs` / `pib verify-debs` | Sign/check local Debian packages |
 | `pib build [--sign] [--supplier NAME]` | Build, optionally sign and verify |
@@ -214,10 +217,64 @@ sign them with `pib sign-debs` like any custom package, or build them with
 
 - A custom U-Boot needs a custom ATF built with it: the board runs the U-Boot
   inside ATF's `fip.bin`, and the image's `/boot/u-boot.bin` must be that copy.
-- tRoot always comes from SiMa.ai's repo; a custom tRoot package is refused.
-- `securepalette` takes them too, but SiMa.ai's secure tRoot boots only a `fip.bin`
-  signed with the ROT key it anchors (`/boot/secure/rotpk.hash`): build ATF with
-  that key as `keys/rot-key.pem`. `pib build` refuses a `fip.bin` signed with another.
+- tRoot always comes from SiMa.ai's repo; a custom tRoot package is refused, except
+  securepalette's `troot-<target>-pib` (below).
+- `securepalette` takes them too. Its tRoot boots only a `fip.bin` signed with the
+  ROT key it anchors (`/boot/secure/rotpk.hash`); `pib build` refuses another.
+
+#### securepalette on your keys
+
+Without `--dev`, `pib build` puts SiMa.ai's secure tRoot on your keys. Put SiMa.ai's
+`troot-<target>-pib` package, of the same release as the `troot-<target>-secure` the
+image installs, in `custom-debs/`, sign it with `pib sign-debs`, set `PIB_AIC_LICENSE` to your `aictool`
+licence file, `PIB_AICTOOL` to your `aictool`, and `PIB_AIC_HW_CFG`, `PIB_AIC_SW_CFG` and
+`PIB_AIC_APP_CFG` to its `dss_semc_aic_hw.cfg`, `dss_semc_aic_sw.cfg` and
+`dss_semc_aic_sw_app_0.cfg`, and create the keys once:
+
+```bash
+pib keys rot      # keys/rot-key.pem: ATF signs fip.bin with it
+pib keys troot    # keys/troot-encryption.key and keys/troot-image.key
+```
+
+The `troot-<target>-secure` package from SiMa.ai's repo lists the sha256 of every file
+in the matching `troot-<target>-pib`. pib checks the package against that list before re-keying,
+and stops on any difference, or when the installed package has no list.
+
+The build writes the hash of `rot-key.pem`'s public key into the plain secure boot0,
+encrypts boot0 with the image key and the boot record, which carries the image key,
+with the encryption key, each time with a fresh random IV (never SiMa.ai's fixed
+ones). It replaces the installed `boot0.be`, `troot_blob.be` and `rotpk.hash`, and the
+manifest records boot0 as re-keyed, with the package file and its sha256.
+`out/<target>-tftp-boot-securepalette/troot_blob.be` is the SPI-NOR image.
+`pib build` stops before building when the package or a key is missing. At the end of
+the build it refuses SiMa.ai's own ROT, eFuse and image keys, a package that does not
+match the list, and a package of another release.
+
+boot0 also carries the image's own ATF: the build copies `/boot/bl1.bin` and
+`/boot/fip.bin` into boot0's BL1 and FIP regions. It checks `fip.bin` as BL1 and BL2
+do: every certificate down from `rot-key.pem`, and every image against the hash its
+certificate signs. It stops when that fails, or when either file is empty or too big
+for its region.
+
+- The board must be fused with `troot-encryption.key` before it boots this
+  tRoot. Fusing is a separate factory step; pib does not do it.
+- Program the eFuse and write `troot_blob.be` to SPI-NOR in one session, with no reset
+  between them.
+- Once fused, the board no longer boots SiMa.ai's stock tRoot, update bundles or
+  recovery images, nor a `--dev` bundle, whose boot0 carries SiMa.ai's keys.
+- Keep `troot-encryption.key` and `troot-image.key` for the life of the product: a fused
+  board boots only a tRoot encrypted with them, and updates keep its boot record.
+  `rot-key.pem` can be replaced by a later build and update. `pib keys` never
+  overwrites them.
+- The image key alone is enough to build a boot0 your boards accept, because updates
+  replace boot0 and keep the boot record: protect it like the eFuse key.
+- The key files in `keys/` are not encrypted: keep the workspace on a host you control,
+  and back the keys up.
+- `--dev` keeps SiMa.ai's tRoot and keys.
+- Re-keying needs an x86-64 host: `aictool`, the encryption tool, is a 32-bit x86
+  program. `pib build` runs only the `aictool`, licence and configuration files it was
+  checked with, and drops the configuration files' `PKf` and `IK` lines to use your keys;
+  the launcher mounts your copies read-only.
 
 #### Building U-Boot and ATF
 
@@ -231,11 +288,11 @@ recipes (next to the kernel's in the package configurations), not the moving
 | What | Where |
 |---|---|
 | `fit-signing.key`, `fit-signing.crt` (`pib keys fit`) | `<workspace>/keys/`; U-Boot carries the public key |
-| `rot-key.pem`, an unencrypted ECDSA P-384 private key (ATF) | `<workspace>/keys/`; it signs `fip.bin` |
+| `rot-key.pem`, an unencrypted ECDSA P-384 private key (`pib keys rot`) | `<workspace>/keys/`; it signs `fip.bin` |
 
 ```bash
 pib keys fit
-openssl ecparam -name secp384r1 -genkey -noout -out keys/rot-key.pem
+pib keys rot
 pib package -p linux,atf
 ```
 

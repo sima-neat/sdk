@@ -471,8 +471,8 @@ class Launcher(unittest.TestCase):
 
     def test_signing_material_never_reaches_sbp(self):
         args = self.run_pib('package', '--list', SWU_SIGNING_KEY=str(self.ws / 'keys/swu-signing.key'),
-                            PIB_CREDENTIALS=str(self.ws / 'keys/ca.key'), SSH_AUTH_SOCK=str(self.root / 'agent')).stdout.splitlines()
-        self.assertFalse(any(a.startswith(('SWU_', 'PIB_CREDENTIALS', 'SSH_AUTH_SOCK')) or ':/keys/' in a
+                            PIB_CREDENTIALS=str(self.ws / 'keys/ca.key'), PIB_AIC_LICENSE=str(self.ws / 'keys/ca.key'), SSH_AUTH_SOCK=str(self.root / 'agent')).stdout.splitlines()
+        self.assertFalse(any(a.startswith(('SWU_', 'PIB_CREDENTIALS', 'PIB_AIC_LICENSE', 'SSH_AUTH_SOCK')) or ':/keys/' in a
                              for a in args), args)
 
 
