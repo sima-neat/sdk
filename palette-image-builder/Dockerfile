@@ -116,6 +116,13 @@ RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
         $cross && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
+# aictool encrypts securepalette's tRoot with the customer's keys (pib build). It is a 32-bit
+# x86 program the customer supplies (PIB_AICTOOL); libc6-i386 is its only dependency.
+RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+        apt-get update && apt-get install -y --no-install-recommends libc6-i386 && \
+        apt-get clean && rm -rf /var/lib/apt/lists/*; \
+    fi
+
 # The release this image builds (pib refuses an image.yaml for another) and its eLxr
 # suite; the image configs include both files.
 COPY RELEASE /etc/pib-release

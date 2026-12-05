@@ -95,7 +95,7 @@ class Workflow(unittest.TestCase):
                 target.with_suffix('.manifest.json').touch()
                 Path('out/elxr-minimal-modalix-3.0.0.1-agate-arm64.swu').touch()
                 Path('out/elxr-minimal-modalix-3.0.0.2-agate-arm64.unsigned.swu').touch()
-                Path('out/elxr-minimal-modalix-3.0.0.2-dev-agate-arm64.swu').touch()
+                Path('out/elxr-minimal-modalix-3.0.0.2+dev-agate-arm64.swu').touch()
                 args = argparse.Namespace(swu=None, ca=None, manifest=None)
                 # Stop at archive reading: this checks input resolution without faking signatures.
                 with patch.object(cli, 'read_swu', side_effect=RuntimeError('resolved')):
@@ -104,6 +104,32 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(args.swu, str(target))
                 self.assertEqual(args.ca, 'keys/test-ca.crt')
                 self.assertEqual(args.manifest, str(target.with_suffix('.manifest.json')))
+            finally:
+                os.chdir(old)
+
+    def test_sign_selects_dev_bundle_when_no_release_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path.cwd()
+            os.chdir(tmp)
+            try:
+                Path('out').mkdir()
+                Path('image.yaml').write_text('base: minimal\ntarget: modalix\nversion: 3.0.0.2\n')
+                dev = Path('out/elxr-minimal-modalix-3.0.0.2+dev-agate-arm64.swu')
+                dev.touch()
+                Path('out/elxr-minimal-modalix-3.0.0.1+dev-agate-arm64.swu').touch()
+                picked = []
+                def stop(swu, d):
+                    picked.append(Path(swu).name)
+                    raise RuntimeError('resolved')
+                args = argparse.Namespace(swu=None, dev=True, key=None, cert=None, pkcs11=None, encrypt=False)
+                with patch.object(cli, 'read_swu', side_effect=stop):
+                    with self.assertRaisesRegex(RuntimeError, 'resolved'):
+                        cli.cmd_sign(args)
+                    release = Path('out/elxr-minimal-modalix-3.0.0.2-agate-arm64.swu')
+                    release.touch()
+                    with self.assertRaisesRegex(RuntimeError, 'resolved'):
+                        cli.cmd_sign(args)
+                self.assertEqual(picked, [dev.name, release.name])
             finally:
                 os.chdir(old)
 
@@ -206,17 +232,6 @@ class ElxrCopies(unittest.TestCase):
             self.assertEqual(list((root / 'bad').iterdir()), [])
             with self.assertRaisesRegex(ValueError, 'artifact release'):
                 downloads.fetch(manifest, root / 'mismatched', '3.0.1')
-
-    def test_every_fetched_source_but_the_kernel_is_pinned_to_a_commit(self):
-        """pib package pins the kernel per run; the rest (U-Boot and ATF see the keys) build a fixed commit."""
-        import re
-        recipes = sorted(p for p in (ROOT / 'elxr/configs/packages').rglob('*.yaml')
-                         if re.search(r'^ +url: ', p.read_text(), re.M))
-        self.assertIn(ROOT / 'elxr/configs/packages/atf/atf.yaml', recipes)
-        self.assertIn(ROOT / 'elxr/configs/packages/u-boot/u-boot.yaml', recipes)
-        unpinned = [p.relative_to(ROOT).as_posix() for p in recipes
-                    if not re.search(r'^ +commit-id: [0-9a-f]{40} *$', p.read_text(), re.M)]
-        self.assertEqual(unpinned, ['elxr/configs/packages/kernel/linux.yaml'])
 
     def test_every_fetched_source_but_the_kernel_is_pinned_to_a_commit(self):
         """pib package pins the kernel per run; the rest (U-Boot and ATF see the keys) build a fixed commit."""

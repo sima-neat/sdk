@@ -32,6 +32,7 @@ x86 イメージにはエミュレーターが含まれます。特権 PIB (Pale
 |---|---|---|
 | `PIB_IMAGE` | 全コマンド | インストール済みコンテナをタグまたはダイジェストで上書き。 |
 | `PIB_CREDENTIALS` | `pib build` | `root:<hash>` と `sima:<hash>` のハッシュファイル。未指定の新規イメージは両パスワードをロックします。既存ボードは永続オーバーレイに認証情報を保持する場合があります。 |
+| `PIB_AIC_LICENSE`, `PIB_AICTOOL`, `PIB_AIC_HW_CFG`, `PIB_AIC_SW_CFG`, `PIB_AIC_APP_CFG` | `pib build`（securepalette） | 自社の `aictool` ライセンスファイル（`dss_semc_aic.lic`、SiMa.ai は配布しません）と、自社の `aictool` およびその設定ファイル（`dss_semc_aic_hw.cfg`、`dss_semc_aic_sw.cfg`、`dss_semc_aic_sw_app_0.cfg`）（SiMa.ai が NDA に基づく場合にのみ提供）。`--dev` なしでセキュア tRoot を鍵の載せ替えする際に 5 つすべてが必要です。 |
 | `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | 外部署名鍵と証明書。鍵は `pkcs11:` URI も使用可能。既定はプロジェクト設定で、証明書はイメージの信頼する CA (certificate authority) に連鎖する必要があります。 |
 | `PIB_CONFIGS` | `pib init` | 上級者向け：同梱設定に代わる外部イメージ設定ディレクトリ。 |
 | `PIB_PCSCD_DIR` | 署名コマンド | pcscd ソケットのディレクトリ。既定 `/run/pcscd`。Linux コンテナからアクセス可能なソケットが必要。 |
@@ -64,6 +65,8 @@ pib build --sign
 | `pib keys init --cn NAME` | CA、SWU (software update package) リーフ証明書、Debian 署名情報の生成 |
 | `pib keys renew --cn NAME` | 同じ CA でリーフ証明書を更新 |
 | `pib keys fit` | `pib package` がビルドするカーネル FIT イメージに署名する鍵ペアの生成 |
+| `pib keys rot` | ATF の `fip.bin` に署名し、securepalette の tRoot がアンカーとする ROT 鍵の生成 |
+| `pib keys troot` | securepalette の tRoot 暗号化鍵（ボードに eFuse で書き込む鍵）とイメージ鍵の生成 |
 | `pib package -p linux` | カーネルと palette のカーネルモジュールパッケージをビルドし、`custom-debs/` に出力 |
 | `pib sign-debs` / `pib verify-debs` | カスタム Debian パッケージの署名・確認 |
 | `pib build [--sign] [--supplier NAME]` | ビルド、および任意の署名・検証 |
@@ -165,8 +168,32 @@ systemctl --root="$1" enable my-app.service
 独自の鍵でビルドした U-Boot と ATF (Arm Trusted Firmware) で起動できます。ビルド済みの `u-boot-<target>` と `atf-<target>` パッケージを `custom-debs/` に置いて他のカスタムパッケージと同様に `pib sign-debs` で署名するか、`pib package` でビルドします（下記）。
 
 - カスタム U-Boot には、それと一緒にビルドしたカスタム ATF が必要です。ボードは ATF の `fip.bin` 内の U-Boot を実行し、イメージの `/boot/u-boot.bin` はそのコピーである必要があります。
-- tRoot は常に SiMa.ai のリポジトリから取得します。カスタム tRoot パッケージは拒否されます。
-- `securepalette` でも使えますが、SiMa.ai のセキュア tRoot は、自身がアンカーとする ROT 鍵（`/boot/secure/rotpk.hash`）で署名された `fip.bin` しか起動しません。その鍵を `keys/rot-key.pem` として ATF をビルドしてください。別の鍵で署名された `fip.bin` は `pib build` が拒否します。
+- tRoot は常に SiMa.ai のリポジトリから取得します。カスタム tRoot パッケージは拒否されます。ただし securepalette の `troot-<target>-pib`（後述）は例外です。
+- `securepalette` でも使えます。その tRoot は、自身がアンカーとする ROT 鍵（`/boot/secure/rotpk.hash`）で署名された `fip.bin` しか起動しません。それ以外は `pib build` が拒否します。
+
+#### 自社の鍵による securepalette
+
+`--dev` なしの `pib build` は、SiMa.ai のセキュア tRoot を自社の鍵に載せ替えます。イメージがインストールする `troot-<target>-secure` と同じリリースの SiMa.ai の `troot-<target>-pib` パッケージを `custom-debs/` に置き、`pib sign-debs` で署名し、`PIB_AIC_LICENSE` に自社の `aictool` ライセンスファイルを、`PIB_AICTOOL` に自社の `aictool` を、`PIB_AIC_HW_CFG`、`PIB_AIC_SW_CFG`、`PIB_AIC_APP_CFG` にその `dss_semc_aic_hw.cfg`、`dss_semc_aic_sw.cfg`、`dss_semc_aic_sw_app_0.cfg` を指定し、鍵を一度作成します。
+
+```bash
+pib keys rot      # keys/rot-key.pem: ATF signs fip.bin with it
+pib keys troot    # keys/troot-encryption.key and keys/troot-image.key
+```
+
+SiMa.ai のリポジトリから入る `troot-<target>-secure` パッケージには、対応する `troot-<target>-pib` の全ファイルの sha256 が列挙されています。pib は再鍵付けの前にパッケージをこの一覧と照合し、違いがある場合や、インストールされたパッケージに一覧がない場合は停止します。
+
+ビルドは `rot-key.pem` の公開鍵のハッシュを平文のセキュア boot0 に書き込み、boot0 をイメージ鍵で、イメージ鍵を含むブートレコードを暗号化鍵で暗号化します。暗号化のたびに新しいランダムな IV を使い、SiMa.ai の固定 IV は使いません。インストール済みの `boot0.be`、`troot_blob.be`、`rotpk.hash` を置き換え、マニフェストは boot0 を再鍵付けされたものとして、パッケージファイルとその sha256 とともに記録します。`out/<target>-tftp-boot-securepalette/troot_blob.be` が SPI-NOR イメージです。パッケージや鍵が欠けている場合、`pib build` はビルド前に停止します。ビルドの最後には、SiMa.ai 自身の ROT 鍵、eFuse 鍵、イメージ鍵、一覧と一致しないパッケージ、別のリリースのパッケージを拒否します。
+
+boot0 にはイメージ自身の ATF も入ります。ビルドは `/boot/bl1.bin` と `/boot/fip.bin` を boot0 の BL1 領域と FIP 領域にコピーします。`fip.bin` は BL1 と BL2 と同じ方法で検査されます。`rot-key.pem` から下のすべての証明書と、各イメージをその証明書が署名するハッシュと照合します。この検査に失敗した場合や、どちらかのファイルが空、または領域に収まらない場合は停止します。
+
+- ボードは、この tRoot を起動する前に `troot-encryption.key` で eFuse に書き込まれている必要があります。eFuse の書き込みは別の工場工程で、pib は行いません。
+- eFuse の書き込みと SPI-NOR への `troot_blob.be` の書き込みは、間にリセットを挟まず 1 回のセッションで行ってください。
+- eFuse に書き込んだ後のボードは、SiMa.ai 標準の tRoot、アップデートバンドル、リカバリイメージを起動しなくなります。boot0 に SiMa.ai の鍵を含む `--dev` バンドルも同様です。
+- `troot-encryption.key` と `troot-image.key` は製品の寿命の間保管してください。eFuse に書き込まれたボードはこれらで暗号化された tRoot しか起動せず、アップデートはブートレコードを保持します。`rot-key.pem` は後のビルドとアップデートで置き換えられます。`pib keys` がこれらを上書きすることはありません。
+- アップデートは boot0 を置き換えてブートレコードを保持するため、イメージ鍵だけでボードが受け入れる boot0 を作れます。eFuse 鍵と同様に保護してください。
+- `keys/` の鍵ファイルは暗号化されていません。ワークスペースは自分で管理するホストに置き、鍵をバックアップしてください。
+- `--dev` は SiMa.ai の tRoot と鍵をそのまま使います。
+- 再鍵付けには x86-64 ホストが必要です。暗号化ツール `aictool` は 32 ビット x86 プログラムです。`pib build` は検証済みの `aictool`、ライセンス、設定ファイルしか実行せず、自社の鍵を使うために設定ファイルの `PKf` 行と `IK` 行を取り除きます。ランチャーは自社のコピーを読み取り専用でマウントします。
 
 #### U-Boot と ATF のビルド
 
@@ -175,11 +202,11 @@ systemctl --root="$1" enable my-app.service
 | 項目 | 場所 |
 |---|---|
 | `fit-signing.key`、`fit-signing.crt`（`pib keys fit`） | `<workspace>/keys/`。U-Boot が公開鍵を含みます |
-| `rot-key.pem`：暗号化されていない ECDSA P-384 秘密鍵（ATF） | `<workspace>/keys/`。`fip.bin` に署名します |
+| `rot-key.pem`：暗号化されていない ECDSA P-384 秘密鍵（`pib keys rot`） | `<workspace>/keys/`。`fip.bin` に署名します |
 
 ```bash
 pib keys fit
-openssl ecparam -name secp384r1 -genkey -noout -out keys/rot-key.pem
+pib keys rot
 pib package -p linux,atf
 ```
 

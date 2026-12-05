@@ -32,6 +32,7 @@ x86 映像已內附模擬器。特權 PIB (Palette Image Builder) 啟動時，�
 |---|---|---|
 | `PIB_IMAGE` | 所有命令 | 以指定標籤或摘要覆寫已安裝的容器映像。 |
 | `PIB_CREDENTIALS` | `pib build` | 含有 `root:<hash>` 與 `sima:<hash>` 密碼雜湊的檔案。未設定時新映像鎖定兩個密碼；既有板卡可能透過持久覆蓋層保留認證資料。 |
+| `PIB_AIC_LICENSE`, `PIB_AICTOOL`, `PIB_AIC_HW_CFG`, `PIB_AIC_SW_CFG`, `PIB_AIC_APP_CFG` | `pib build`（securepalette） | 您的 `aictool` 授權檔（`dss_semc_aic.lic`），SiMa.ai 不散布此檔；以及您的 `aictool` 及其設定檔（`dss_semc_aic_hw.cfg`、`dss_semc_aic_sw.cfg`、`dss_semc_aic_sw_app_0.cfg`），SiMa.ai 僅依 NDA 提供。不加 `--dev` 重新加密安全 tRoot 時五者都需要。 |
 | `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | 外部簽署金鑰與憑證。金鑰也可為 `pkcs11:` URI。預設來自專案設定；憑證必須連結至映像信任的 CA (certificate authority)。 |
 | `PIB_CONFIGS` | `pib init` | 進階：使用外部映像設定目錄取代內附設定。 |
 | `PIB_PCSCD_DIR` | 簽署命令 | 覆寫 pcscd 通訊端目錄，預設 `/run/pcscd`。Linux 容器必須能存取通訊端。 |
@@ -64,6 +65,8 @@ pib build --sign
 | `pib keys init --cn NAME` | 產生 CA、SWU (software update package) 終端憑證與 Debian 簽署身分 |
 | `pib keys renew --cn NAME` | 使用同一 CA 更新終端憑證 |
 | `pib keys fit` | 產生金鑰組，用於簽署 `pib package` 建置的核心 FIT 映像 |
+| `pib keys rot` | 產生 ROT 金鑰，用於簽署 ATF 的 `fip.bin`，也是 securepalette 的 tRoot 所錨定的金鑰 |
+| `pib keys troot` | 產生 securepalette 的 tRoot 加密金鑰（燒入開發板 eFuse 的金鑰）與映像金鑰 |
 | `pib package -p linux` | 建置核心及 palette 的核心模組套件，輸出至 `custom-debs/` |
 | `pib sign-debs` / `pib verify-debs` | 簽署／檢查自訂 Debian 套件 |
 | `pib build [--sign] [--supplier NAME]` | 建置，並可選擇簽署與驗證 |
@@ -165,8 +168,32 @@ systemctl --root="$1" enable my-app.service
 您可以用自己的金鑰建置的 U-Boot 與 ATF (Arm Trusted Firmware) 開機：將預先建置的 `u-boot-<target>` 與 `atf-<target>` 套件放入 `custom-debs/`，並像其他自訂套件一樣以 `pib sign-debs` 簽署，或以 `pib package` 建置（見下文）。
 
 - 自訂 U-Boot 需要與其一起建置的自訂 ATF：開發板執行的是 ATF `fip.bin` 內的 U-Boot，映像檔的 `/boot/u-boot.bin` 必須是該副本。
-- tRoot 一律來自 SiMa.ai 的儲存庫；自訂 tRoot 套件會被拒絕。
-- `securepalette` 也接受它們，但 SiMa.ai 的安全 tRoot 只會啟動以其錨定之 ROT 金鑰（`/boot/secure/rotpk.hash`）簽署的 `fip.bin`：請以該金鑰作為 `keys/rot-key.pem` 建置 ATF。以其他金鑰簽署的 `fip.bin` 會被 `pib build` 拒絕。
+- tRoot 一律來自 SiMa.ai 的儲存庫；自訂 tRoot 套件會被拒絕，但 securepalette 的 `troot-<target>-pib`（見下文）除外。
+- `securepalette` 也接受它們。其 tRoot 只會啟動以其錨定之 ROT 金鑰（`/boot/secure/rotpk.hash`）簽署的 `fip.bin`；其他的會被 `pib build` 拒絕。
+
+#### 使用自有金鑰的 securepalette
+
+不加 `--dev` 時，`pib build` 會將 SiMa.ai 的安全 tRoot 換成您的金鑰。請將與映像安裝之 `troot-<target>-secure` 同一版本的 SiMa.ai `troot-<target>-pib` 套件放入 `custom-debs/`，以 `pib sign-debs` 簽署，將 `PIB_AIC_LICENSE` 設為您的 `aictool` 授權檔、將 `PIB_AICTOOL` 設為您的 `aictool`、將 `PIB_AIC_HW_CFG`、`PIB_AIC_SW_CFG` 與 `PIB_AIC_APP_CFG` 分別設為其 `dss_semc_aic_hw.cfg`、`dss_semc_aic_sw.cfg` 與 `dss_semc_aic_sw_app_0.cfg`，並建立一次金鑰：
+
+```bash
+pib keys rot      # keys/rot-key.pem: ATF signs fip.bin with it
+pib keys troot    # keys/troot-encryption.key and keys/troot-image.key
+```
+
+來自 SiMa.ai 套件庫的 `troot-<target>-secure` 套件列出對應 `troot-<target>-pib` 中每個檔案的 sha256。pib 會在重新加密前以此清單核對套件，有任何差異，或已安裝的套件沒有清單時便會停止。
+
+建置會將 `rot-key.pem` 公鑰的雜湊寫入明文的安全 boot0，以映像金鑰加密 boot0，並以加密金鑰加密內含映像金鑰的開機記錄；每次加密都使用新的隨機 IV，絕不使用 SiMa.ai 的固定 IV。它會取代已安裝的 `boot0.be`、`troot_blob.be` 與 `rotpk.hash`，清單會將 boot0 記錄為已重新加密，並記下套件檔案及其 sha256。`out/<target>-tftp-boot-securepalette/troot_blob.be` 就是 SPI-NOR 映像。缺少套件或金鑰時，`pib build` 會在建置前停止。建置結束時，它會拒絕 SiMa.ai 自己的 ROT 金鑰、eFuse 金鑰與映像金鑰、與清單不符的套件，以及其他版本的套件。
+
+boot0 也包含映像自己的 ATF：建置會將 `/boot/bl1.bin` 與 `/boot/fip.bin` 複製到 boot0 的 BL1 與 FIP 區域。它會像 BL1 與 BL2 一樣檢查 `fip.bin`：從 `rot-key.pem` 往下的每一張憑證，以及每個映像是否符合其憑證所簽署的雜湊。檢查失敗，或任一檔案為空或超出其區域大小時，建置便會停止。
+
+- 開發板必須先以 `troot-encryption.key` 燒入 eFuse，才能啟動這個 tRoot。燒入 eFuse 是另外的工廠步驟，pib 不會執行。
+- 請在同一次作業中燒入 eFuse 並將 `troot_blob.be` 寫入 SPI-NOR，中間不要重設。
+- 燒入 eFuse 後，開發板不再啟動 SiMa.ai 的標準 tRoot、更新套件與復原映像，也不啟動 boot0 帶有 SiMa.ai 金鑰的 `--dev` 套件。
+- 請在產品的整個生命週期保存 `troot-encryption.key` 與 `troot-image.key`：已燒入 eFuse 的開發板只會啟動以它們加密的 tRoot，而更新會保留其開機記錄。`rot-key.pem` 可由之後的建置與更新取代。`pib keys` 絕不會覆寫它們。
+- 由於更新會取代 boot0 並保留開機記錄，僅憑映像金鑰就能建置您的開發板會接受的 boot0：請像保護 eFuse 金鑰一樣保護它。
+- `keys/` 中的金鑰檔案未加密：請將工作區放在您掌控的主機上，並備份金鑰。
+- `--dev` 會保留 SiMa.ai 的 tRoot 與金鑰。
+- 重新加密需要 x86-64 主機：加密工具 `aictool` 是 32 位元 x86 程式。`pib build` 只執行經過核對的那個 `aictool`、授權檔與設定檔，並刪除設定檔中的 `PKf` 與 `IK` 行，以使用您的金鑰；啟動器會以唯讀方式掛載您的副本。
 
 #### 建置 U-Boot 與 ATF
 
@@ -175,11 +202,11 @@ systemctl --root="$1" enable my-app.service
 | 項目 | 位置 |
 |---|---|
 | `fit-signing.key`、`fit-signing.crt`（`pib keys fit`） | `<workspace>/keys/`；U-Boot 內含公鑰 |
-| `rot-key.pem`，未加密的 ECDSA P-384 私鑰（ATF） | `<workspace>/keys/`；用來簽署 `fip.bin` |
+| `rot-key.pem`，未加密的 ECDSA P-384 私鑰（`pib keys rot`） | `<workspace>/keys/`；用來簽署 `fip.bin` |
 
 ```bash
 pib keys fit
-openssl ecparam -name secp384r1 -genkey -noout -out keys/rot-key.pem
+pib keys rot
 pib package -p linux,atf
 ```
 
