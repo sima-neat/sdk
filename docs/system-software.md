@@ -52,8 +52,9 @@ compatible. In the current PIB workflow, a custom kernel must keep the release's
 kernel package name and be the only installed kernel. Find the name in
 `configs/images/image-params.yaml`.
 
-PIB rejects local tRoot packages. Outside `securepalette` it takes ATF and U-Boot
-packages built with your own keys, prebuilt or from `pib package`; see the
+PIB rejects local tRoot packages, except securepalette's `troot-<target>-pib`, which
+it re-keys. It takes ATF and U-Boot packages built with your own keys, prebuilt or
+from `pib package`; see the
 [PIB reference](palette-image-builder-reference.md#your-own-boot-firmware).
 Building a `u-boot.bin` is not authorization or a supported procedure to overwrite
 boot firmware. Coordinate boot-chain changes with the platform supplier and its

@@ -14,6 +14,13 @@ Build dependencies:
   (downloaded during the container build).
   deps/artifacts.json locks the SiMa Pasha 3.0.0 wheel and the elxr-config archive: the
   container build downloads them from commit-pinned URLs and checks their sha256.
+  aictool (Synopsys) is not distributed: it is under NDA. pib build takes the customer's copy
+  (PIB_AICTOOL) and accepts only the unmodified aictool at build/software/scripts/aictool/aictool
+  of SiMa.ai's dvboot, checked by pib/pib/cli.py AICTOOL_SHA256. Its three cfgs, also the
+  customer's (PIB_AIC_HW_CFG, PIB_AIC_SW_CFG, PIB_AIC_APP_CFG), are dvboot's
+  dss_semc_aic_{hw,sw,sw_app_0}.cfg with their PKf/IK lines dropped, checked by cli.py AIC_CFGS.
+  Its licence, also the customer's (PIB_AIC_LICENSE), is dvboot's soc/modalix/aictool/dss_semc_aic.lic,
+  checked by cli.py AIC_LICENSE_SHA256.
   The elxr-config archive is upstream's unmodified 1.1.0+elxr14 archive,
   GitLab commit 75cce348412fb4e75e917ba424fcd1e057c8cdc7 of
   https://gitlab.com/elxr/tools/elxr-config.
