@@ -443,14 +443,28 @@ test_platform_cross_profile() {
   test ! -e /neat-resources/apps-src
 }
 
+daily_update_revisions() {
+  local platform_base="$1" original="$2"
+  awk -v prefix="${platform_base}~git" -v original="${original}" '
+    $3 != original && index($3, prefix) == 1 && !seen[$3]++ {
+      print $3
+      if (++count == 2) exit
+    }
+  '
+}
+
 test_daily_update_cycle() {
-  local active="/opt/toolchain/aarch64/modalix" original revision before
+  local active="/opt/toolchain/aarch64/modalix" original revision before platform_base
   original="$(sdk_release_value 'Platform Version')"
+  platform_base="$(sdk_release_value 'Platform Base')"
   local -a revisions
   sudo apt-get update
   mapfile -t revisions < <(apt-cache madison simaai-palette-modalix |
-    awk -v original="${original}" '$3 != original && $3 ~ /^3[.]0[.]0~git/ { if (!seen[$3]++) print $3 }' | head -n 2)
-  [[ ${#revisions[@]} == 2 ]]
+    daily_update_revisions "${platform_base}" "${original}")
+  if [[ ${#revisions[@]} != 2 ]]; then
+    echo "Daily update smoke test requires two alternate ${platform_base} revisions; found ${#revisions[@]}." >&2
+    return 1
+  fi
   before="$(sha256sum "${SDK_RELEASE_FILE}")"
   for revision in "${revisions[@]}" "${original}"; do
     sudo env SDK_PKG_LIST="${SDK_PKG_LIST:-}" sysroot update --sysroot "${active}" "${revision}" --dry-run
