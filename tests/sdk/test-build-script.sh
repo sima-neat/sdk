@@ -72,7 +72,7 @@ expected_cli_version=latest
 if [[ "${manifest_cli_ref}" == *:* ]]; then
   expected_cli_version="${manifest_cli_ref#*:}"
 fi
-if [[ ! "${manifest_cli_ref%%:*}" =~ ^v[0-9]+[.][0-9]+[.][0-9]+ && "${expected_cli_version}" == latest ]]; then
+if [[ ! "${manifest_cli_ref%%:*}" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([A-Za-z0-9_.-]+)?$ && "${expected_cli_version}" == latest ]]; then
   expected_cli_version=abcdef123456
 fi
 assert_arg "SIMA_CLI_REF=${manifest_cli_ref%%:*}"
