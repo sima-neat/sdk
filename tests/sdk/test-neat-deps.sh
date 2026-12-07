@@ -20,6 +20,12 @@ JSON
 [[ "$(neat_dependency_target core core)" == "core@v0.3.0" ]]
 [[ "$(neat_dependency_ref core)" == "v0.3.0" ]]
 
+# String entries and surrounding whitespace are accepted.
+printf '{"core": " v0.4.0 "}\n' > "${SDK_DEPS_MANIFEST}"
+[[ "$(neat_dependency_ref core)" == "v0.4.0" ]]
+printf '{"core": {"ref": " main:latest "}}\n' > "${SDK_DEPS_MANIFEST}"
+[[ "$(neat_dependency_ref core)" == "main:latest" ]]
+
 assert_invalid_ref() {
   local ref_json="$1" message="$2"
   printf '{"core": %s}\n' "${ref_json}" > "${SDK_DEPS_MANIFEST}"
@@ -42,11 +48,8 @@ grep -Fq "must define dependency 'core'" "${TMP_DIR}/invalid-ref.err"
 # Production pins come from deps/manifest.json; only their parsing is asserted here.
 export SDK_DEPS_MANIFEST="${ROOT_DIR}/deps/manifest.json"
 for dependency in core apps insight sima-cli; do
-  expected="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["ref"])' \
-    "${SDK_DEPS_MANIFEST}" "${dependency}")"
-  actual="$(neat_dependency_ref "${dependency}")"
-  if [[ -z "${expected}" || "${actual}" != "${expected}" ]]; then
-    echo "Expected ${dependency} ref ${expected}, got ${actual}" >&2
+  if ! actual="$(neat_dependency_ref "${dependency}")" || [[ -z "${actual}" ]]; then
+    echo "Expected a valid ${dependency} ref in ${SDK_DEPS_MANIFEST}" >&2
     exit 1
   fi
 done

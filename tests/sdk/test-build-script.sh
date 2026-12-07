@@ -67,7 +67,11 @@ grep -Eq '^NEAT_CORE_RESOLUTION_ATTEMPT=(local-[0-9]{14}-[0-9]+|[0-9]+-[0-9]+)$'
 assert_arg NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222
 # Expected sima-cli arguments follow build.sh: split "<ref>:<spec>", and a
 # branch ref with spec "latest" resolves through the stubbed curl.
-manifest_cli_ref="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sima-cli"]["ref"])' "${ROOT_DIR}/deps/manifest.json")"
+# shellcheck disable=SC1091
+manifest_cli_ref="$(
+  source "${ROOT_DIR}/scripts/neat-deps.sh"
+  SDK_DEPS_MANIFEST="${ROOT_DIR}/deps/manifest.json" neat_dependency_ref sima-cli
+)"
 expected_cli_version=latest
 if [[ "${manifest_cli_ref}" == *:* ]]; then
   expected_cli_version="${manifest_cli_ref#*:}"
