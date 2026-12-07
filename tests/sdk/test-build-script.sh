@@ -178,7 +178,7 @@ assert_arg NEAT_CORE_SOURCE_REF=
 assert_arg 'NEAT_CORE_SOURCE_REASON=platform-only SDK does not bundle Core'
 assert_arg NEAT_APPS_SOURCE_REF=
 
-# The unconfigured build helper uses the official release and resolves Core/Apps.
+# The unconfigured preparation build pins B3120 and excludes Core/Apps.
 cat > "${TMP_DIR}/Packages" <<'EOF'
 Package: simaai-palette-modalix
 Version: 3.0.0~git202609090314.abcdef0-1211
@@ -191,15 +191,15 @@ EOF
 env -u SDK_APT_CHANNEL -u BASE_SDK_VERSION \
   DOCKER_ARGS_LOG="${TMP_DIR}/docker-args" PATH="${TMP_DIR}/bin:${PATH}" \
   PRE_RELEASE_PACKAGES_FILE="${TMP_DIR}/Packages" SDK_PKG_LIST=libpgm-dev DOCKER_PLATFORM=linux/amd64 \
-  GITHUB_REF_NAME=3.0.0-prep GITHUB_REF_TYPE=branch \
+  GITHUB_REF_NAME=3.1.0-prep GITHUB_REF_TYPE=branch \
   NEAT_CORE_SOURCE_REF=1111111111111111111111111111111111111111 \
   NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222 \
-  BUILDX_OUTPUT=load "${ROOT_DIR}/build.sh" example/sdk default-release
-assert_arg SDK_APT_CHANNEL=release
+  BUILDX_OUTPUT=load "${ROOT_DIR}/build.sh" example/sdk default-b3120
+assert_arg SDK_APT_CHANNEL=daily
 assert_arg SDK_CROSS_TOOLCHAIN_IMAGE=debian:trixie
-assert_arg BASE_SDK_VERSION=3.0.1
-assert_arg NEAT_CORE_SOURCE_REF=1111111111111111111111111111111111111111
-assert_arg NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222
+assert_arg BASE_SDK_VERSION=3.1.0~git202612020244.3e3b68e-3120
+assert_arg NEAT_CORE_SOURCE_REF=
+assert_arg NEAT_APPS_SOURCE_REF=
 assert_arg SDK_PKG_LIST=libpgm-dev
 
 # Master pre-release builds retain Core and Apps without an override flag.

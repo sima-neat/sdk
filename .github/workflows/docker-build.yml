@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       pre_release_base:
-        description: Optional daily/pre-release selector (empty = official release; a base version selects its latest daily)
+        description: Daily/pre-release selector (empty = pinned B3120; a base version selects its latest daily)
         required: false
         type: string
 
@@ -60,7 +60,7 @@ jobs:
       - name: Resolve stable or pre-release platform version
         id: resolve
         env:
-          PRE_RELEASE_BASE: ${{ inputs.pre_release_base }}
+          PRE_RELEASE_BASE: ${{ inputs.pre_release_base || '3.1.0~git202612020244.3e3b68e-3120' }}
         run: |
           set -euo pipefail
           scripts/resolve-platform-config.sh | tee "${RUNNER_TEMP}/platform-config.env"

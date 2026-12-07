@@ -4,9 +4,9 @@ set -euo pipefail
 
 output="${SDK_RELEASE_FILE:-/etc/sdk-release}"
 sdk_release_ref="${SDK_RELEASE_REF:-unknown-nogit}"
-platform_version="${BASE_SDK_VERSION:-3.0.1}"
+platform_version="${BASE_SDK_VERSION:-3.1.0~git202612020244.3e3b68e-3120}"
 platform_base="${platform_version%%~*}"
-platform_channel="${SDK_APT_CHANNEL:-release}"
+platform_channel="${SDK_APT_CHANNEL:-daily}"
 requested_pre_release_base="${REQUESTED_PRE_RELEASE_BASE:-none}"
 sdk_git_branch="${SDK_GIT_BRANCH:-unknown}"
 sdk_git_hash="${SDK_GIT_HASH:-nogit}"
