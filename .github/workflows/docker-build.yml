@@ -599,12 +599,12 @@ jobs:
           set -euo pipefail
 
           source .venv/bin/activate
-          # Platform-only integration images do not yet have a qualified browser
-          # agent cohort. Keep full setup and automatic Neat installation covered.
+          # Platform-only integration images do not yet have a qualified VS Code
+          # extension cohort. Keep full setup and automatic Neat installation covered.
           # Full SDKs must still install and verify both optional agent extensions.
           platform_only="$(python3 -c 'import json; print("1" if json.load(open("deps/manifest.json")).get("platform-only") is True else "0")')"
           if [[ "${platform_only}" == 1 ]]; then
-            echo "Platform-only snapshot: optional Codex/Claude browser extensions await qualification."
+            echo "Platform-only snapshot: optional Codex/Claude VS Code extensions await qualification."
             SDK_SKIP_CODING_AGENT_INSTALL=1 sima-cli sdk setup -y -n --no-model-sdk
           else
             SDK_SKIP_CODING_AGENT_INSTALL=0 sima-cli sdk setup -y -n --no-model-sdk --all-extensions

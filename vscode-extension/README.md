@@ -26,7 +26,7 @@ the corresponding file in the container-specific host directory:
 ```
 
 The file must contain one HTTP or HTTPS URL. If it is missing, empty, or
-invalid, the browser extension uses the hostname of the SDK browser session
+invalid, the VS Code extension uses the hostname of the SDK browser session
 and the published `mainUI.host` port from the port map. For example, opening
 `https://127.0.0.1:10000` launches `https://127.0.0.1:9900`, while opening
 `https://192.168.76.60:10000` launches `https://192.168.76.60:9900`.

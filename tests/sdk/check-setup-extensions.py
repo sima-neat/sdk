@@ -43,7 +43,7 @@ def main():
         if expected.get("available") is not True:
             raise ValueError("SDK qualified component versions are unavailable")
     else:
-        print("Platform-only snapshot: optional browser agent extensions are not qualified or checked.")
+        print("Platform-only snapshot: optional Codex/Claude VS Code extensions are not qualified or checked.")
     listing = subprocess.check_output([
         "/opt/code-server/bin/code-server", "--config", "/dev/null",
         "--extensions-dir", sys.argv[1], "--list-extensions", "--show-versions",

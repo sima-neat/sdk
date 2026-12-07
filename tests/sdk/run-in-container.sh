@@ -473,7 +473,7 @@ cp -a "${REPRESENTATIVE_SRC}/." "${REPRESENTATIVE_WORK}/"
 
 run_test "Initialized SDK compiler flags" test_initialized_compiler_flags
 run_test "code-server browser IDE" test_code_server
-run_test "SDK setup installed the required browser extensions" test_setup_extensions
+run_test "SDK setup installed the required VS Code extensions" test_setup_extensions
 
 if [[ -r "${SDK_RELEASE_FILE}" ]] && [[ "$(sdk_release_value "SDK Profile")" == "platform-cross" ]]; then
   run_test "Core-less SDK profile" test_platform_cross_profile

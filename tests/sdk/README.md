@@ -2,7 +2,7 @@
 
 This directory contains CI smoke tests that validate a published Palette SDK
 container after `sima-cli sdk setup -y -n --no-model-sdk --all-extensions` starts it.
-Platform-only preparation snapshots skip optional Codex/Claude browser extensions
+Platform-only preparation snapshots skip optional Codex/Claude VS Code extensions
 until their SDK component cohort is qualified; they still verify automatic Neat
 installation and the remaining SDK smoke checks. Full SDK builds use
 `--all-extensions` to explicitly select Codex and Claude; Neat is installed
@@ -11,7 +11,7 @@ The smoke suite lists installed extensions as the configured non-root editor
 user, always requires Neat, and for full SDKs requires both agents with versions checked against the
 SDK-qualified component resolver. Missing or mismatched installations fail
 the smoke job, including for Core-less images. This verifies installation,
-not agent sign-in or browser extension activation.
+not agent sign-in or VS Code extension activation.
 
 ## Layout
 
