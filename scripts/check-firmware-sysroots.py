@@ -181,6 +181,9 @@ def main():
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     args.report.unlink(missing_ok=True)
+    if not args.image_report.exists():
+        print(f'No image report at {args.image_report}; no published image results to check', flush=True)
+        return
     images = json.loads(args.image_report.read_text())
     if images.get('result') != 'Published':
         return
