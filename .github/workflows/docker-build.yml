@@ -130,6 +130,7 @@ jobs:
           python3 tests/sdk/test-components-publication.py
           node scripts/components-catalog.js validate
           python3 tests/sdk/test-sdk-component-pins.py
+          python3 tests/sdk/test-setup-extensions-policy.py
           tests/sdk/test-neat-deps.sh
           python3 tests/sdk/neat-status/test_validate_neat_status.py
           tests/sdk/test-install-neat-resources.sh
@@ -598,9 +599,16 @@ jobs:
           set -euo pipefail
 
           source .venv/bin/activate
-          # Agent installation is separate from -y/-n in current sima-cli.
-          # Do not allow a runner environment override to skip this coverage.
-          SDK_SKIP_CODING_AGENT_INSTALL=0 sima-cli sdk setup -y -n --no-model-sdk --all-extensions
+          # Platform-only integration images do not yet have a qualified browser
+          # agent cohort. Keep full setup and automatic Neat installation covered.
+          # Full SDKs must still install and verify both optional agent extensions.
+          platform_only="$(python3 -c 'import json; print("1" if json.load(open("deps/manifest.json")).get("platform-only") is True else "0")')"
+          if [[ "${platform_only}" == 1 ]]; then
+            echo "Platform-only snapshot: optional Codex/Claude browser extensions await qualification."
+            SDK_SKIP_CODING_AGENT_INSTALL=1 sima-cli sdk setup -y -n --no-model-sdk
+          else
+            SDK_SKIP_CODING_AGENT_INSTALL=0 sima-cli sdk setup -y -n --no-model-sdk --all-extensions
+          fi
 
       - name: Summarize generated SDK release metadata
         env:

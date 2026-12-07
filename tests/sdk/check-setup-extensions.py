@@ -4,8 +4,14 @@
 This only inspects installation; it never repairs a missing extension.
 """
 import json
+import os
+from pathlib import Path
 import subprocess
 import sys
+
+
+def requires_agent_extensions(manifest):
+    return manifest.get("platform-only") is not True
 
 
 def validate(expected, listing):
@@ -14,7 +20,7 @@ def validate(expected, listing):
         extension_id, separator, version = line.strip().rpartition("@")
         if separator:
             installed[extension_id.lower()] = version
-    for extension_id in ("openai.chatgpt", "anthropic.claude-code"):
+    for extension_id in (() if expected is None else ("openai.chatgpt", "anthropic.claude-code")):
         version = expected["extensions"][extension_id]
         if installed.get(extension_id) != version:
             raise ValueError(
@@ -27,17 +33,25 @@ def validate(expected, listing):
 
 
 def main():
-    expected = json.loads(subprocess.check_output(
-        ["sdk-components", "resolve", "--json"], text=True
-    ))
-    if expected.get("available") is not True:
-        raise ValueError("SDK qualified component versions are unavailable")
+    manifest_path = os.environ.get("SDK_DEPS_MANIFEST", "/usr/local/share/sima-sdk/deps/manifest.json")
+    manifest = json.loads(Path(manifest_path).read_text())
+    expected = None
+    if requires_agent_extensions(manifest):
+        expected = json.loads(subprocess.check_output(
+            ["sdk-components", "resolve", "--json"], text=True
+        ))
+        if expected.get("available") is not True:
+            raise ValueError("SDK qualified component versions are unavailable")
+    else:
+        print("Platform-only snapshot: optional browser agent extensions are not qualified or checked.")
     listing = subprocess.check_output([
         "/opt/code-server/bin/code-server", "--config", "/dev/null",
         "--extensions-dir", sys.argv[1], "--list-extensions", "--show-versions",
     ], text=True)
     installed = validate(expected, listing)
-    for extension_id in ("sima-neat.sima-neat", "openai.chatgpt", "anthropic.claude-code"):
+    checked = ("sima-neat.sima-neat",) if expected is None else (
+        "sima-neat.sima-neat", "openai.chatgpt", "anthropic.claude-code")
+    for extension_id in checked:
         print(f"Verified setup extension: {extension_id}@{installed[extension_id]}")
 
 
