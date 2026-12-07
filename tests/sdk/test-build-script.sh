@@ -65,8 +65,22 @@ assert_arg NEAT_CORE_SOURCE_REF=1111111111111111111111111111111111111111
 assert_arg NEAT_CORE_SOURCE_REASON=
 grep -Eq '^NEAT_CORE_RESOLUTION_ATTEMPT=(local-[0-9]{14}-[0-9]+|[0-9]+-[0-9]+)$' "${TMP_DIR}/docker-args"
 assert_arg NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222
-assert_arg SIMA_CLI_REF=v2.1.22
-assert_arg SIMA_CLI_VERSION=latest
+# Expected sima-cli arguments follow build.sh: split "<ref>:<spec>", and a
+# branch ref with spec "latest" resolves through the stubbed curl.
+# shellcheck disable=SC1091
+manifest_cli_ref="$(
+  source "${ROOT_DIR}/scripts/neat-deps.sh"
+  SDK_DEPS_MANIFEST="${ROOT_DIR}/deps/manifest.json" neat_dependency_ref sima-cli
+)"
+expected_cli_version=latest
+if [[ "${manifest_cli_ref}" == *:* ]]; then
+  expected_cli_version="${manifest_cli_ref#*:}"
+fi
+if [[ ! "${manifest_cli_ref%%:*}" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([A-Za-z0-9_.-]+)?$ && "${expected_cli_version}" == latest ]]; then
+  expected_cli_version=abcdef123456
+fi
+assert_arg "SIMA_CLI_REF=${manifest_cli_ref%%:*}"
+assert_arg "SIMA_CLI_VERSION=${expected_cli_version}"
 assert_arg example/sdk:test
 
 SIMA_CLI_REF=main:latest BUILDX_OUTPUT=load \
