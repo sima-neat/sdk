@@ -1188,6 +1188,20 @@ with tempfile.TemporaryDirectory() as t:
     b0, osm = Path(t) / "boot0.be", Path(t) / "os"; b0.write_text("stale"); osm.write_text("stale")
     r = subprocess.run(["sh", "-c", f'BOOT0={b0} OSMARK={osm}\n' + pre.split("\n", 3)[2] + "\n"], capture_output=True, text=True)
     assert r.returncode == 0 and not b0.exists() and not osm.exists(), r
+# update_modalix.sh: a /tmp flag or staged file counts only if root owns it; every use goes through by_root
+fn = src[src.index("by_root() {"):src.index("\n", src.index("by_root() {"))]
+for f, mine in (("/dev/null", False), ("/etc/hostname", False), (__file__, True), ("/nonexistent", False)):
+    r = subprocess.run(["sh", "-c", fn + '\nby_root "$1"', "-", f], capture_output=True)
+    want = Path(f).is_file() and Path(f).stat().st_uid == os.geteuid()
+    assert (r.returncode == 0) == want and (want == mine or os.geteuid() == 0), (f, r)
+with tempfile.TemporaryDirectory() as t:  # a link to a file it owns: the link counts, not the target
+    own, sym, hard = Path(t) / "own", Path(t) / "sym", Path(t) / "hard"
+    own.write_text("x"); sym.symlink_to(own); os.link(own, hard)
+    by = lambda f: subprocess.run(["sh", "-c", fn + '\nby_root "$1"', "-", f]).returncode == 0  # noqa: E731
+    assert not by(sym) and not by(hard) and not by(own), "symlink, hard link, and the file it doubles"
+    hard.unlink(); assert by(own) and not by(sym)
+assert not re.search(r"\[ -f (/tmp/|\"\$BOOT0|\"\$OSMARK)", src), "a /tmp file tested without by_root"
+assert src.count("by_root ") == 6
 # check_debs: unsigned, wrong architecture, two of one boot package, none at all
 with tempfile.TemporaryDirectory() as d:
     ws = Path(d); (ws / c.DEBS).mkdir(); cfg = {"target": "modalix", "debs": {"key": "k"}}
