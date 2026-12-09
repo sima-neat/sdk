@@ -406,6 +406,12 @@ if all(shutil.which(x) for x in ("mkimage", "dtc", "openssl")):
         assert "does not match its sha256 hash" in dies(c.fit_check, bytes(bad), keys), "changed kernel"
         _, other = make("other")
         assert "not signed by U-Boot's required key 'other'" in dies(c.fit_check, fit, other)
+        j = fit.find(b"sha256,rsa2048"); bad = fit[:j] + b"sha256,rsa4096" + fit[j + 14:]
+        assert "not signed by" in dies(c.fit_check, bad, keys), "U-Boot takes only its key's algo"
+        hdr = struct.unpack(">10I", fit[:40])  # libfdt's header checks
+        for i, v in ((5, 1), (6, 18), (5, hdr[6] - 1), (4, hdr[1] + 1), (8, len(fit)), (9, hdr[1]), (2, hdr[1] + 4), (3, 36), (9, hdr[9] + 4), (8, hdr[8] - 1)):
+            bad = struct.pack(">10I", *hdr[:i], v, *hdr[i + 1:]) + fit[40:]
+            assert "not a FIT" in dies(c.fit_check, bad, keys), (i, v)
         # a signature over the kernel only: the configuration's fdt image could be swapped
         (t / "cov.its").write_text('/dts-v1/; / { description = "t"; #address-cells = <1>;\n images {\n'
             ' kernel { data = /incbin/("k.bin"); type = "kernel"; arch = "arm64"; os = "linux"; compression = "none";\n'
@@ -426,19 +432,182 @@ if all(shutil.which(x) for x in ("mkimage", "dtc", "openssl")):
         c.fit_check(fdt('kernel = "kernel";', H0), {})
         assert "has no kernel" in dies(c.fit_check, fdt('fdt = "kernel";', H0), {})
         assert "has no kernel" in dies(c.fit_check, fdt('kernel = "gone";', H0), {})
-        for bad in ("", 'hash-1 { algo = "crc32"; value = <0>; };', 'hash-1 { algo = "sha256"; };'):
+        CRC = 'hash-1 { algo = "crc32"; value = <0xd202ef8d>; };'  # crc32 of the one byte 00
+        MD5 = 'hash-1 { algo = "md5"; value = [%s]; };' % c.hashlib.md5(b"\0").hexdigest()
+        for bad in ("", CRC, MD5, MD5.replace("md5", "sha1").replace(c.hashlib.md5(b"\0").hexdigest(), c.hashlib.sha1(b"\0").hexdigest()),
+                    H0.replace("value", "uboot-ignore = <1>; value")):  # only sha256 guards an image; the board skips an ignored one
             assert "has no hash that can be checked" in dies(c.fit_check, fdt('kernel = "kernel";', bad), {}), bad
-        c.fit_check(fdt('kernel = "kernel";', 'hash-1 { algo = "crc32"; value = <0>; };' + H0.replace("hash-1", "hash-2")), {})
+        c.fit_check(fdt('kernel = "kernel";', CRC + H0.replace("hash-1", "hash-2")), {})
+        c.fit_check(fdt('kernel = "kernel";', 'hash-2 { algo = "crc16-ccitt"; value = [00 00]; };' + H0), {})
+        c.fit_check(fdt('kernel = "kernel";', 'hash-2 { algo = "md5"; value = [00]; uboot-ignore = <1>; };' + H0), {})
+        c.fit_check(fdt('kernel = "kernel";', MD5.replace("hash-1", "hash-2") + H0), {})
         assert "does not match its sha256 hash" in dies(c.fit_check, fdt('kernel = "kernel";', H0.replace("[6e", "[6f")), {})
+        # U-Boot checks every hash node: one it cannot compute, or a wrong crc, fails the image
+        for bad in ('hash-2 { algo = "sha256"; };', 'hash-2 { value = [00]; };', 'hash-2 { algo = "sha3_256"; value = [00]; };',
+                    'hash-2 { algo = "shake_128"; value = [00]; };', 'hash-2 { algo = "sha256,x"; value = [00]; };',
+                    'hash-2 { algo = "sha384"; value = [00]; };', 'hash-2 { algo = "sha512"; value = [00]; };',  # not in the board's U-Boot
+                    'hash-2 { algo = "sha256"; hash-ignore = <1>; };'):
+            assert "is a hash U-Boot cannot check" in dies(c.fit_check, fdt('kernel = "kernel";', H0 + bad), {}), bad
+        assert "does not match its crc32 hash" in dies(c.fit_check, fdt('kernel = "kernel";', H0 + CRC.replace("hash-1", "hash-2").replace("8d>", "8e>")), {})
+        # external data as U-Boot finds it: data-position, then data-offset, then data; each one 32-bit cell
+        D0 = H0.replace(c.hashlib.sha256(b"\0").hexdigest(), c.hashlib.sha256(b"\xd0").hexdigest())
+        for ext in ("data-position = <0>;", "data-offset = <0x7fffffff>; data-position = <0>;"):
+            c.fit_check(fdt('kernel = "kernel";', ext + "data-size = <1>;" + D0), {})  # the first byte of the file
+        for ext, why in (("data-position = <0>;", "data-size is not one"), ("data-position = <0>; data-size = <0 1>;", "data-size is not one"),
+                         ("data-position = <0>; data-size = [00 01];", "data-size is not one"),
+                         ("data-position = <0 0>; data-size = <1>;", "data-position is not one"),
+                         ("data-offset = [00]; data-size = <1>;", "data-offset is not one")):
+            assert why in dies(c.fit_check, fdt('kernel = "kernel";', ext + D0), {}), ext
+        assert "/images/kernel: it has no data" in dies(c.fit_check, fdt('kernel = "kernel";', H0).replace(b"data\0", b"dat_\0"), {})
         assert c.required_keys(b"no trees here") == {}
+        # trees U-Boot refuses or reads otherwise: a duplicate property (libfdt takes the first), a sibling
+        # libfdt could find in a node's place, anything before or after the root node, external data past the end
+        def forced(dts):
+            (t / "y.dts").write_text(dts)
+            subprocess.run(["dtc", "-f", "-O", "dtb", "-o", "y.dtb", "y.dts"], cwd=t, capture_output=True)
+            return (t / "y.dtb").read_bytes()
+        X = 'configurations { default = "conf"; conf { kernel = "kernel"; }; }; };'
+        K = 'kernel { data = [00]; %s }; ' % H0
+        assert "does not match its sha256" in dies(c.fit_check, forced('/dts-v1/; / { images { kernel { data = [01]; data = [00]; %s }; }; ' % H0 + X), {})
+        c.fit_check(forced('/dts-v1/; / { images { kernel { data = [00]; data = [01]; %s }; }; ' % H0 + X), {})
+        for name, dts in (("kernel@0 before kernel", '/dts-v1/; / { images { kernel@0 { data = [01]; }; %s}; ' % K + X),
+                          ("kernel after kernel@1", '/dts-v1/; / { images { %skernel@1 { data = [01]; }; }; ' % K + X),
+                          ("conf@1 before conf", '/dts-v1/; / { images { %s}; configurations { default = "conf"; '
+                           'conf@1 { kernel = "kernel"; }; conf { kernel = "kernel"; }; }; };' % K)):
+            assert "not a FIT" in dies(c.fit_check, forced(dts), {}), name
+        c.fit_check(forced('/dts-v1/; / { images { %skernel-2 { data = [01]; }; }; ' % K + X), {})  # kernel-2 is no clash
+        for at in ("images { %sfoo@1 { }; };" % K, "images { kernel { data = [00]; %s x@1 { }; }; };" % H0):
+            assert "with '@'" in dies(c.fit_check, forced('/dts-v1/; / { %s ' % at + X), {}), at  # fdt_check_no_at
+        for n, ok_ in ((190, True), (191, False)):  # /images/<name>: len("/images") + 2 + n < 200
+            f = forced('/dts-v1/; / { images { %s %s { }; }; ' % (K, "n" * n) + X)
+            if ok_:
+                c.fit_check(f, {})
+            else:
+                assert "path too long" in dies(c.fit_check, f, {})
+        def raw(*tok):
+            """A device tree from ("{", name), ("}",), (name, value), ("nop",) in order, as dtc cannot write it."""
+            sb, st = b"", b""
+            for t_ in tok:
+                if t_[0] == "{":
+                    n = t_[1].encode() + b"\0"; sb += struct.pack(">I", 1) + n + bytes(-len(n) % 4)
+                elif t_[0] in ("}", "nop"):
+                    sb += struct.pack(">I", 2 if t_[0] == "}" else 4)
+                else:
+                    st += t_[0].encode() + b"\0"
+                    sb += struct.pack(">3I", 3, len(t_[1]), len(st) - len(t_[0]) - 1) + t_[1] + bytes(-len(t_[1]) % 4)
+            sb += struct.pack(">I", 9)
+            return struct.pack(">10I", 0xd00dfeed, 56 + len(sb) + len(st), 56, 56 + len(sb), 40, 17, 16, 0, len(st), len(sb)) \
+                + bytes(16) + sb + st
+        HV = c.hashlib.sha256(b"\0").digest()
+        def fitr(kernel=(("data", b"\0"),), root="", after=()):
+            return raw(("{", root), ("{", "images"), ("{", "kernel"), *kernel, ("{", "hash-1"), ("algo", b"sha256\0"),
+                       ("value", HV), ("}",), ("}",), ("}",), ("{", "configurations"), ("{", "conf"),
+                       ("kernel", b"kernel\0"), ("}",), ("}",), ("}",), *after)
+        c.fit_check(fitr(), {})  # the builder itself
+        assert "property data after a subnode" in dies(c.fit_check, raw(
+            ("{", ""), ("{", "images"), ("{", "kernel"), ("{", "hash-1"), ("algo", b"sha256\0"), ("value", HV), ("}",),
+            ("data", b"\0"), ("}",), ("}",), ("{", "configurations"), ("{", "conf"), ("kernel", b"kernel\0"), ("}",), ("}",), ("}",)), {})
+        assert "the root node has a name" in dies(c.fit_check, fitr(root="x"), {})
+        assert "has a '/'" in dies(c.fit_check, raw(("{", ""), ("{", "a/b"), ("}",), ("}",)), {})
+        deep = lambda n: fitr(kernel=(("data", b"\0"),) + (("{", "a"),) * n + (("}",),) * n)  # noqa: E731
+        c.fit_check(deep(29), {})  # /images/kernel/a/...: 31 levels below the root
+        assert "deeper than U-Boot reads" in dies(c.fit_check, deep(30), {})  # 32: fdt_find_regions' FDT_MAX_DEPTH
+        f = fitr(); h = list(struct.unpack(">10I", f[:40]))
+        for rsv in (h[1] - 8, h[1]):  # the header is not signed: a map with no zero-size entry before the end
+            assert "memory reservation map" in dies(c.fit_check, struct.pack(">10I", *h[:4], rsv, *h[5:]) + f[40:], {}), rsv
+        for after in ((("nop",),), (("{", ""), ("}",))):  # as fdt_check_full: nothing between the root and FDT_END
+            assert "goes on after its root node" in dies(c.fit_check, fitr(after=after), {}), after
+        # the boards boot #conf, whatever the default names
+        assert "no configuration 'conf'" in dies(c.fit_check, forced('/dts-v1/; / { images { %s}; configurations { default = "conf-1"; '
+                                                                       'conf-1 { kernel = "kernel"; }; }; };' % K), {})
+        assert "configuration 'conf' has no kernel" in dies(c.fit_check, forced('/dts-v1/; / { images { %s}; configurations { default = "conf"; '
+                                                                                'conf-2 { kernel = "kernel"; }; conf { }; }; };' % K), {})
+        ok = fdt('kernel = "kernel";', H0); h = struct.unpack(">10I", ok[:40])
+        nop = struct.pack(">10I", h[0], h[1] + 4, h[2], h[3] + 4, *h[4:9], h[9] + 4) + ok[40:h[2]] + b"\0\0\0\4" + ok[h[2]:]
+        assert "not a FIT" in dies(c.fit_check, nop, {}), "FDT_NOP before the root"
+        c.fit_check(nop[:h[2]] + ok[h[2]:h[2] + 8] + b"\0\0\0\4" + nop[h[2] + 12:], {})  # a NOP inside the root is fine
+        for size in (1, 0x10000):
+            past = forced('/dts-v1/; / { images { kernel { data-position = <0>; data-size = <%d>; %s }; }; ' % (
+                size, H0.replace(c.hashlib.sha256(b"\0").hexdigest(), c.hashlib.sha256(b"\xd0").hexdigest())) + X)
+            if size == 1:
+                c.fit_check(past, {})  # the first byte of the file, 0xd0
+            else:
+                assert "runs past the end of the file" in dies(c.fit_check, past, {})
+        # signature nodes U-Boot reads more strictly, edited in place: the strings block keeps its order
+        def setprop(f, node, name, value):
+            """f with node's property name set to value (added first in the node when absent)."""
+            h = list(struct.unpack(">10I", f[:40])); tags, path, at = c.fdt_parse(f)[1], [], None
+            for tag, off, nxt, nm in tags:
+                path = path + [nm] if tag == 1 else path[:-1] if tag == 2 else path
+                if tag == 1 and nm == node:
+                    at = end = nxt
+                if tag == 3 and path[-1] == node and nm == name:
+                    at, end = off, nxt
+            st = f[h[3]:h[3] + h[8]]
+            if b"\0" + name.encode() + b"\0" not in b"\0" + st:
+                st += name.encode() + b"\0"
+            prop = struct.pack(">3I", 3, len(value), (b"\0" + st).index(b"\0" + name.encode() + b"\0")) + value
+            sb = f[h[2]:h[2] + h[9]]; sb = sb[:at] + prop + bytes(-len(prop) % 4) + sb[end:]
+            h[9], h[3], h[8] = len(sb), h[2] + len(sb), len(st); h[1] = h[3] + h[8]
+            return struct.pack(">10I", *h) + f[40:h[2]] + sb + st
+        sig = "/configurations/conf/signature-1"; sp = c.fdt_parse(fit)[0][sig]
+        c.fit_check(setprop(fit, sig, "value", sp["value"]), keys)  # the editor itself changes nothing that counts
+        c.fit_check(setprop(fit, sig, "padding", b"pkcs-1.5\0"), keys)
+        for name, prop, value in (("empty padding", "padding", b"\0"), ("no padding string", "padding", b""),
+                                  ("pss padding", "padding", b"pss\0"), ("257-byte value", "value", b"\0" + sp["value"]),
+                                  ("hashed-nodes without its last NUL", "hashed-nodes", sp["hashed-nodes"][:-1])):
+            assert "not signed by" in dies(c.fit_check, setprop(fit, sig, prop, value), keys), name
+        more = lambda k: setprop(fit, sig, "hashed-nodes", sp["hashed-nodes"] + b"/x\0" * k)  # noqa: E731  names no node
+        n = sp["hashed-nodes"].count(b"\0")
+        c.fit_check(more(100 - n), keys)                    # U-Boot's limit is 100 hashed nodes
+        assert "not signed by" in dies(c.fit_check, more(101 - n), keys)
+        assert "not signed by" in dies(c.fit_check, setprop(fit, sig, "hashed-strings", sp["hashed-strings"] + bytes(4)), keys)
+        # a kernel with its own signature node (FIT_SIGN_INDIVIDUAL) is not a hash the configuration must cover
+        (t / "ind.its").write_text(re.sub(r'key-name-hint = "\w+"', 'key-name-hint = "prod"', (t / "t.its").read_text()).replace(
+            'hash-1 { algo = "sha256"; }; }; };', 'hash-1 { algo = "sha256"; }; signature-1 { algo = "sha256,rsa2048"; '
+            'key-name-hint = "prod"; }; }; };'))
+        sh("mkimage", "-f", "ind.its", "-k", "keys", "-r", "ind.itb")
+        c.fit_check((t / "ind.itb").read_bytes(), keys)
+        # the keys U-Boot requires, read as libfdt does: /signature's direct children, required as a C string
+        src = subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "prod.dtb"], cwd=t, capture_output=True, text=True).stdout
+        def ctl(edit):
+            return forced(edit(src))
+        assert 'required = "conf";' in src and "key-prod {" in src
+        assert c.required_keys(ctl(lambda d: d.replace('required = "conf";', 'required = "conf", "x";'))) == keys
+        assert c.required_keys(ctl(lambda d: d.replace("signature {", "signature@0 {"))) == keys
+        for name, edit, node in (("nested key", lambda d: d.replace("key-prod {", "x { key-prod {").replace("};\n\t};\n};", "}; };\n\t};\n};"),
+                                  "/signature/x/key-prod"),
+                                 ("not conf, with an images node", lambda d: d.replace('"conf"', '"conX"').replace(
+                                     "signature {", "images { };\n\tsignature {"), "/images")):
+            d = ctl(edit)
+            assert node in c.fdt_parse(d)[0], name
+            assert "requires no FIT key" in dies(c.required_keys, b"junk" + d), name
+        # a tree pib cannot read is not passed over: libfdt would not see a property after a subnode
+        d = (t / "prod.dtb").read_bytes(); big = d[:4] + (len(d) + 4).to_bytes(4, "big") + d[8:]
+        assert "pib cannot read (the tree runs past the end of the file)" in dies(c.required_keys, b"junk" + big)
+        assert "pib cannot read (property model after a subnode)" in dies(
+            c.required_keys, raw(("{", ""), ("{", "a"), ("}",), ("model", b"m\0"), ("}",)))
+        # every control DTB must require a key; the multi-DTB container (a FIT) holds none
+        nokey = forced('/dts-v1/; / { model = "bare"; };')
+        assert "device tree 'bare' requires no FIT key" in dies(c.required_keys, b"junk" + (t / "prod.dtb").read_bytes() + nokey)
+        (t / "box.dts").write_text('/dts-v1/; / { images { fdt-1 { data = /incbin/("prod.dtb"); }; }; '
+                                   'configurations { default = "conf"; conf { fdt = "fdt-1"; }; }; };')
+        sh("dtc", "-O", "dtb", "-o", "box.dtb", "box.dts")
+        assert c.required_keys((t / "box.dtb").read_bytes()) == keys, "the multi-DTB container: a FIT of device trees"
+        assert "requires no FIT key" in dies(c.required_keys, ok), "a FIT of other images is no container"
         # check_secure_boot: no key, the development key without --dev, and with it
         devfit, _ = make("dev")
         boot = t / "root/boot"; boot.mkdir(parents=True)
         (boot / "fitImage").write_bytes(devfit); (boot / "fip.bin").write_bytes(b"x")
         (boot / "u-boot.bin").write_bytes(b"x")
         assert "no required FIT key" in dies(c.check_secure_boot, t / "root", False)
-        (boot / "u-boot.bin").write_bytes(b"pad" + (t / "dev.dtb").read_bytes())
-        assert "need --dev" in dies(c.check_secure_boot, t / "root", False)
+        dtb = (t / "dev.dtb").read_bytes(); h = list(struct.unpack(">10I", dtb[:40]))
+        st, sz = dtb[h[2]:h[2] + h[9]], dtb[h[3]:h[3] + h[8]]  # libfdt takes the blocks in any order
+        moved = struct.pack(">10I", *h[:2], h[2] + len(sz), h[2], *h[4:]) + dtb[40:h[2]] + sz + st + dtb[h[3] + h[8]:]
+        v16 = struct.pack(">10I", *h[:5], 16, 16, *h[7:9], 0xffffffff) + dtb[40:]  # struct size unused
+        for b in (dtb, moved, v16):
+            (boot / "u-boot.bin").write_bytes(b"pad" + b)
+            assert "need --dev" in dies(c.check_secure_boot, t / "root", False)
         c.check_secure_boot(t / "root", True)
         (boot / "fitImage").write_bytes(fit)                    # signed by prod, U-Boot wants dev
         assert "not signed by" in dies(c.check_secure_boot, t / "root", True)
