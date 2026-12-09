@@ -44,6 +44,9 @@ ROOTPART=/dev/rootpart
 BOOT0=/tmp/swupdate-boot0.be
 OSMARK=/tmp/swupdate.os
 
+# A file in /tmp counts only if root made it, not a link: any local user can create one there.
+by_root() { [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && [ "$(stat -c %h "$1")" = 1 ]; }
+
 # Fixed per-slot identities; must match image-params.yaml. The boot
 # partitions are vfat: their identity is the 32-bit FAT volume id.
 ROOT_UUID_A=740d31f2-aa09-56e0-9c6e-ee357eb533d0
@@ -259,8 +262,8 @@ postinst)
 
 	# What this collection staged: boot0.be marks a firmware (tRoot)
 	# part, the swu-os-marker rawfile marks an OS (boot fs + rootfs) part.
-	has_fw=0; [ -f "$BOOT0" ] && has_fw=1
-	has_os=0; [ -f "$OSMARK" ] && has_os=1
+	has_fw=0; by_root "$BOOT0" && has_fw=1
+	has_os=0; by_root "$OSMARK" && has_os=1
 	if [ "$has_fw" = 0 ] && [ "$has_os" = 0 ]; then
 		echo "Update carries neither a tRoot nor an OS part" >&2
 		exit 1
@@ -313,7 +316,7 @@ postinst)
 		# /tmp/swupdate.clean-uboot-env for a daemon-mode swupdate whose
 		# environment cannot be set per run.
 		clean_env=${SWUPDATE_CLEAN_UBOOT_ENV:-0}
-		[ -f /tmp/swupdate.clean-uboot-env ] && clean_env=1
+		by_root /tmp/swupdate.clean-uboot-env && clean_env=1
 		if [ "$clean_env" != 1 ] && [ -f /boot/uboot.env ]; then
 			cp /boot/uboot.env "$bootmnt/uboot.env"
 			echo "Retained uboot.env from the running slot"
@@ -325,7 +328,7 @@ postinst)
 		# retraining, run swupdate with SWUPDATE_KEEP_DDR_TRAIN=1, or
 		# touch /tmp/swupdate.keep-ddr-train for daemon mode.
 		keep_ddr=${SWUPDATE_KEEP_DDR_TRAIN:-0}
-		[ -f /tmp/swupdate.keep-ddr-train ] && keep_ddr=1
+		by_root /tmp/swupdate.keep-ddr-train && keep_ddr=1
 		if [ "$keep_ddr" = 1 ] && [ -f /boot/DDR_TRAI.BIN ]; then
 			cp /boot/DDR_TRAI.BIN "$bootmnt/DDR_TRAI.BIN"
 			echo "Retained DDR_TRAI.BIN from the running slot"
@@ -392,7 +395,7 @@ postinst)
 	# retirement anyway. Runs before switch-slot so a clean cut short
 	# leaves the update unactivated rather than half-honored.
 	clean_overlay=${SWUPDATE_CLEAN_OVERLAY:-0}
-	[ -f /tmp/swupdate.clean-overlay ] && clean_overlay=1
+	by_root /tmp/swupdate.clean-overlay && clean_overlay=1
 	if [ "$clean_overlay" = 1 ] && [ -d /data/overlay ]; then
 		rm -rf /data/overlay/upper.discarded /data/overlay/work.discarded
 		[ -d /data/overlay/upper ] &&
@@ -434,7 +437,7 @@ postinst)
 	# back, which reads as if the update had finished and left the board
 	# alone.
 	auto_reboot=${SWUPDATE_AUTO_REBOOT:-0}
-	[ -f /tmp/swupdate.auto-reboot ] && auto_reboot=1
+	by_root /tmp/swupdate.auto-reboot && auto_reboot=1
 	if [ "$auto_reboot" = 1 ]; then
 		# Resolve the socket here, while swupdate still holds it, and
 		# hand the helper nothing if it is not where swupdate's default

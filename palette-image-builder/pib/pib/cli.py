@@ -89,16 +89,6 @@ def update_gitignore(ws):
     chown(f)
 
 
-UPDATE_WRAPPER = """\
-#!/bin/sh
-# Install a .swu, trusting only this image's own certificate (see /etc/swupdate.cfg).
-[ $# -ge 1 ] || { echo "usage: simaai-update <bundle> [swupdate options]" >&2; exit 2; }
-bundle=$1
-shift
-exec swupdate -f /etc/swupdate.cfg -i "$bundle" "$@"
-"""
-
-
 def die(msg):
     sys.exit(f"pib: {msg}")
 
@@ -688,9 +678,6 @@ def write_effective(ws, cfg, version, trust, debs, aes_key, supplier):
         'globals :\n{\n\tpublic-key-file = "/etc/swupdate/swupdate.crt";\n'
         + ('\taes-key-file = "/etc/swupdate/aes.key";\n' if aes_key else "")
         + f'\tno-downgrading = "{version}";\n}};\n')
-    (tdir / "usr/bin").mkdir(parents=True)
-    (tdir / "usr/bin/simaai-update").write_text(UPDATE_WRAPPER)
-    (tdir / "usr/bin/simaai-update").chmod(0o755)
     if aes_key:
         (tdir / "etc/swupdate/aes.key").touch(mode=0o600)
         (tdir / "etc/swupdate/aes.key").write_text(Path(aes_key).read_text())

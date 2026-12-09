@@ -306,19 +306,14 @@ chmod 600 overlay/root/.ssh/authorized_keys
 ```bash
 BOARD=192.0.2.10
 SWU=out/your-image.swu
-scp "$SWU" keys/ca.crt "sima@$BOARD:/tmp/"
-ssh -t "sima@$BOARD" sudo swupdate -i "/tmp/$(basename "$SWU")" \
-  -k /tmp/ca.crt -e update,full
-ssh -t "sima@$BOARD" sudo reboot
+sima-cli update "$SWU" --ip "$BOARD" --signing-cert keys/ca.crt --reboot
 ```
 
 
 후속 업데이트는 보드에 설치된 CA와 버전 정책을 사용합니다.
 
 ```bash
-scp "$SWU" "sima@$BOARD:/tmp/"
-ssh -t "sima@$BOARD" sudo simaai-update "/tmp/$(basename "$SWU")" -e update,full
-ssh -t "sima@$BOARD" sudo reboot
+sima-cli update "$SWU" --ip "$BOARD" --reboot
 ```
 
 
