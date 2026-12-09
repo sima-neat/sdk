@@ -332,3 +332,14 @@ with tempfile.TemporaryDirectory() as directory:
             assert metadata['promote_latest'] == 'false'
             assert metadata['release_latest_tag'] == ('v3.1-latest' if expected_line else '')
 PYTEST
+
+# Weekly snapshots publish their exact tag without changing stable-line metadata.
+python3 - "${ROOT_DIR}/.github/workflows/docker-build.yml" <<'PYTEST'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+job = source.split('  retarget-release-line-install-stub:', 1)[1]
+condition = next(line.strip() for line in job.splitlines() if line.strip().startswith('if:'))
+assert "startsWith(github.ref, 'refs/tags/v')" in condition
+assert "!contains(github.ref_name, '_weekly_B')" in condition
+PYTEST

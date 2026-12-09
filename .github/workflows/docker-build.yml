@@ -872,7 +872,7 @@ jobs:
 
   retarget-release-line-install-stub:
     name: Retarget SDK release-line install stub
-    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '_weekly_B')
     needs: publish-vulcan-install-stub
     runs-on: ubuntu-24.04
     environment: ${{ vars.VULCAN_ENV || 'production' }}
