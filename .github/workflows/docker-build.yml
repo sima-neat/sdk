@@ -362,8 +362,10 @@ jobs:
             if [[ "${GITHUB_REF_NAME}" =~ ^v([0-9]+)[.]([0-9]+)[.][0-9]+([.][0-9]+)?$ ]]; then
               release_latest_tag="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}-latest"
               release_line_ref="release-${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+            elif [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+[.][0-9]+[.][0-9]+_weekly_B[0-9]+$ ]]; then
+              echo "Weekly SDK snapshot: publish the exact tag without moving release-line pointers."
             else
-              echo "Release tags must use vX.Y.Z or vX.Y.Z.N format: ${GITHUB_REF_NAME}" >&2
+              echo "Release tags must use vX.Y.Z, vX.Y.Z.N, or vX.Y.Z_weekly_BNNNN format: ${GITHUB_REF_NAME}" >&2
               exit 1
             fi
           elif [[ "${GITHUB_REF}" == refs/heads/* ]]; then
@@ -631,10 +633,10 @@ jobs:
           echo "Generated /etc/sdk-release (${SMOKE_ARCH}):"
           printf '%s\n' "${sdk_release}"
 
-          # A successful manual non-daily build must prove Core integration,
-          # rather than silently accepting a platform-only fallback image.
+          # Full SDK builds must prove the requested Core was bundled.
           grep -Fxq "Platform Version = ${EXPECTED_PLATFORM}" <<< "${sdk_release}"
-          if [[ "${REQUIRE_CORE}" == true ]]; then
+          platform_only="$(python3 -c 'import json; print("1" if json.load(open("deps/manifest.json")).get("platform-only") is True else "0")')"
+          if [[ "${REQUIRE_CORE}" == true || "${platform_only}" == 0 ]]; then
             source scripts/neat-deps.sh
             expected_core="$(neat_dependency_target core core)"
             grep -Fxq 'SDK Profile = full' <<< "${sdk_release}"

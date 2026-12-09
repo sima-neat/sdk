@@ -27,6 +27,7 @@ NEAT_CORE_SOURCE_REF="${NEAT_CORE_SOURCE_REF:-}"
 NEAT_CORE_SOURCE_REASON="${NEAT_CORE_SOURCE_REASON:-}"
 SIMA_CLI_REF="${SIMA_CLI_REF:-$(neat_dependency_ref sima-cli)}"
 SIMA_CLI_VERSION="${SIMA_CLI_VERSION:-}"
+SDK_PLATFORM_ONLY="$(python3 -c 'import json,sys; print("1" if json.load(open(sys.argv[1])).get("platform-only") is True else "0")' "$(neat_deps_manifest_path)")"
 BUILDX_OUTPUT="${BUILDX_OUTPUT:-load}"
 BUILDX_CACHE_FROM="${BUILDX_CACHE_FROM:-}"
 BUILDX_CACHE_TO="${BUILDX_CACHE_TO:-}"
@@ -117,7 +118,7 @@ if [[ "${SDK_APT_CHANNEL}" == daily && "${BASE_SDK_VERSION}" != *~git* ]]; then
   [[ -n "${BASE_SDK_VERSION}" ]] || { echo "Platform version resolution failed" >&2; exit 1; }
 fi
 
-if [[ "${SDK_APT_CHANNEL}" == daily ]]; then
+if [[ "${SDK_PLATFORM_ONLY}" == 1 ]]; then
   NEAT_CORE_SOURCE_REF=""
   NEAT_CORE_SOURCE_REASON="platform-only SDK does not bundle Core"
   NEAT_APPS_SOURCE_REF=""
@@ -136,7 +137,7 @@ elif [[ -z "${NEAT_CORE_SOURCE_REF}" ]]; then
     fi
   fi
 fi
-if [[ "${SDK_APT_CHANNEL}" != daily ]]; then
+if [[ "${SDK_PLATFORM_ONLY}" != 1 ]]; then
   NEAT_APPS_SOURCE_REF="${NEAT_APPS_SOURCE_REF:-$(
     neat_resolve_dependency_source_ref apps https://github.com/sima-neat/apps.git
   )}"
@@ -268,6 +269,7 @@ if docker buildx version >/dev/null 2>&1; then
     --build-arg SDK_CROSS_TOOLCHAIN_IMAGE="${SDK_CROSS_TOOLCHAIN_IMAGE}"
     --build-arg BASE_SDK_VERSION="${BASE_SDK_VERSION}"
     --build-arg SDK_APT_CHANNEL="${SDK_APT_CHANNEL}"
+    --build-arg SDK_PLATFORM_ONLY="${SDK_PLATFORM_ONLY}"
     --build-arg REQUESTED_PRE_RELEASE_BASE="${REQUESTED_PRE_RELEASE_BASE}"
     --build-arg NEAT_BRANCH="${NEAT_BRANCH}"
     --build-arg NEAT_VERSION="${NEAT_VERSION}"
@@ -333,6 +335,7 @@ build_cmd=(
   --build-arg SDK_CROSS_TOOLCHAIN_IMAGE="${SDK_CROSS_TOOLCHAIN_IMAGE}"
   --build-arg BASE_SDK_VERSION="${BASE_SDK_VERSION}"
   --build-arg SDK_APT_CHANNEL="${SDK_APT_CHANNEL}"
+  --build-arg SDK_PLATFORM_ONLY="${SDK_PLATFORM_ONLY}"
   --build-arg REQUESTED_PRE_RELEASE_BASE="${REQUESTED_PRE_RELEASE_BASE}"
   --build-arg NEAT_BRANCH="${NEAT_BRANCH}"
   --build-arg NEAT_VERSION="${NEAT_VERSION}"

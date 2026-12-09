@@ -65,7 +65,7 @@ assert_arg NEAT_CORE_SOURCE_REF=1111111111111111111111111111111111111111
 assert_arg NEAT_CORE_SOURCE_REASON=
 grep -Eq '^NEAT_CORE_RESOLUTION_ATTEMPT=(local-[0-9]{14}-[0-9]+|[0-9]+-[0-9]+)$' "${TMP_DIR}/docker-args"
 assert_arg NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222
-assert_arg SIMA_CLI_REF=v2.1.22
+assert_arg SIMA_CLI_REF=v2.1.24
 assert_arg SIMA_CLI_VERSION=latest
 assert_arg example/sdk:test
 
@@ -174,11 +174,12 @@ SDK_APT_CHANNEL=daily BASE_SDK_VERSION=3.0.0~git202609090513.9e68a68-1218 \
 assert_arg SDK_APT_CHANNEL=daily
 assert_arg SDK_CROSS_TOOLCHAIN_IMAGE=debian:trixie
 assert_arg BASE_SDK_VERSION=3.0.0~git202609090513.9e68a68-1218
-assert_arg NEAT_CORE_SOURCE_REF=
-assert_arg 'NEAT_CORE_SOURCE_REASON=platform-only SDK does not bundle Core'
-assert_arg NEAT_APPS_SOURCE_REF=
+assert_arg NEAT_CORE_SOURCE_REF=1111111111111111111111111111111111111111
+assert_arg SDK_PLATFORM_ONLY=0
+assert_arg NEAT_CORE_SOURCE_REASON=
+assert_arg NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222
 
-# The unconfigured preparation build pins B3120 and excludes Core/Apps.
+# The unconfigured preparation build pins B3120 and bundles Core/Apps.
 cat > "${TMP_DIR}/Packages" <<'EOF'
 Package: simaai-palette-modalix
 Version: 3.0.0~git202609090314.abcdef0-1211
@@ -198,9 +199,24 @@ env -u SDK_APT_CHANNEL -u BASE_SDK_VERSION \
 assert_arg SDK_APT_CHANNEL=daily
 assert_arg SDK_CROSS_TOOLCHAIN_IMAGE=debian:trixie
 assert_arg BASE_SDK_VERSION=3.1.0~git202612020244.3e3b68e-3120
+assert_arg NEAT_CORE_SOURCE_REF=1111111111111111111111111111111111111111
+assert_arg NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222
+assert_arg SDK_PKG_LIST=libpgm-dev
+
+# An explicitly platform-only manifest still skips source bundling.
+python3 - "${ROOT_DIR}/deps/manifest.json" "${TMP_DIR}/platform-only.json" <<'PYTEST'
+import json, sys
+from pathlib import Path
+manifest = json.loads(Path(sys.argv[1]).read_text())
+manifest['platform-only'] = True
+Path(sys.argv[2]).write_text(json.dumps(manifest))
+PYTEST
+SDK_DEPS_MANIFEST="${TMP_DIR}/platform-only.json" SDK_APT_CHANNEL=daily \
+  run_build "${ROOT_DIR}/build.sh" example/sdk platform-only
+assert_arg SDK_PLATFORM_ONLY=1
 assert_arg NEAT_CORE_SOURCE_REF=
 assert_arg NEAT_APPS_SOURCE_REF=
-assert_arg SDK_PKG_LIST=libpgm-dev
+assert_arg 'NEAT_CORE_SOURCE_REASON=platform-only SDK does not bundle Core'
 
 # Master pre-release builds retain Core and Apps without an override flag.
 SDK_APT_CHANNEL=pre-release BASE_SDK_VERSION=3.0.0~pre2372 \
@@ -269,19 +285,50 @@ with tempfile.TemporaryDirectory() as directory:
         path = root / name
         path.write_text('#!/bin/sh\n' + script + '\n')
         path.chmod(0o755)
-    for channel, apt_status, core_status, expected, status in (
-        ('daily', 0, 0, ['core --skip platform-only SDK does not bundle Core'], 0),
-        ('pre-release', 0, 0, ['apt', 'core ', 'cleanup'], 0),
-        ('release', 0, 0, ['apt', 'core ', 'cleanup'], 0),
-        ('pre-release', 42, 0, ['apt'], 42),
-        ('pre-release', 0, 43, ['apt', 'core '], 43),
+    for channel, platform_only, apt_status, core_status, expected, status in (
+        ('daily', 1, 0, 0, ['core --skip platform-only SDK does not bundle Core'], 0),
+        ('daily', 0, 0, 0, ['apt', 'core ', 'cleanup'], 0),
+        ('pre-release', 0, 0, 0, ['apt', 'core ', 'cleanup'], 0),
+        ('release', 0, 0, 0, ['apt', 'core ', 'cleanup'], 0),
+        ('pre-release', 0, 42, 0, ['apt'], 42),
+        ('pre-release', 0, 0, 43, ['apt', 'core '], 43),
     ):
         log = root / 'calls'
         log.write_text('')
         env = dict(os.environ, PATH=str(root) + ':' + os.environ['PATH'],
-                   CALL_LOG=str(log), SDK_APT_CHANNEL=channel,
+                   CALL_LOG=str(log), SDK_APT_CHANNEL=channel, SDK_PLATFORM_ONLY=str(platform_only),
                    APT_STATUS=str(apt_status), CORE_STATUS=str(core_status))
         result = subprocess.run(['/bin/sh', '-c', command], env=env, capture_output=True, text=True)
         assert result.returncode == status, (channel, result)
         assert log.read_text().splitlines() == expected, log.read_text()
+PYTEST
+
+# Execute publication metadata logic for stable, weekly, and malformed tags.
+python3 - "${ROOT_DIR}/.github/workflows/docker-build.yml" <<'PYTEST'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import textwrap
+source = Path(sys.argv[1]).read_text()
+start = source.index('          release_tag=""')
+end = source.index('        env:', start)
+command = 'set -euo pipefail\nmkdir -p image-metadata\n' + textwrap.dedent(source[start:end])
+with tempfile.TemporaryDirectory() as directory:
+    for tag, expected_line, status in (
+        ('v3.1.0_weekly_B3120', '', 0),
+        ('v3.1.0', 'release-3.1', 0),
+        ('v3.1.0_bad', '', 1),
+    ):
+        env = dict(os.environ, GITHUB_REF='refs/tags/' + tag,
+                   GITHUB_REF_NAME=tag, GITHUB_SHA='abc123', IMAGE_NAME='ghcr.io/sima-neat/sdk')
+        result = subprocess.run(['bash', '-c', command], cwd=directory, env=env, capture_output=True, text=True)
+        assert result.returncode == status, (tag, result)
+        if status == 0:
+            metadata = dict(line.split('=', 1) for line in (Path(directory) / 'image-metadata/image.env').read_text().splitlines())
+            assert metadata['release_tag'] == tag
+            assert metadata['release_line_ref'] == expected_line
+            assert metadata['promote_latest'] == 'false'
+            assert metadata['release_latest_tag'] == ('v3.1-latest' if expected_line else '')
 PYTEST
