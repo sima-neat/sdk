@@ -42,6 +42,20 @@ class Publishing(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.config('refs/tags/v3.0.0-bad')
 
+    def test_weekly_tag_preserves_identity_without_stable_aliases(self):
+        tag = 'v3.1.0_weekly_B3120'
+        c = self.config('refs/tags/' + tag)
+        self.assertEqual(c['repository'], 'ghcr.io/sima-neat/palette-image-builder')
+        self.assertEqual(c['version'], tag)
+        self.assertEqual(c['promotion_tags'].splitlines(), [c['repository'] + ':' + tag])
+        self.assertEqual(c['cache_scope'], 'release-3.1')
+        self.assertEqual(c['staged'], c['repository'] + ':staged-' + 'a' * 40)
+        self.assertEqual(c['publish'], 'true')
+        for invalid in ('v3.1.0_weekly_B', 'v3.1.0_weekly_B3120-extra',
+                        'v3.1.0_daily_B3120'):
+            with self.subTest(tag=invalid), self.assertRaises(ValueError):
+                self.config('refs/tags/' + invalid)
+
     def test_pull_requests_never_publish(self):
         c = self.config('refs/pull/42/merge', event='pull_request', head_ref='codex/pib')
         self.assertEqual(c['publish'], 'false')

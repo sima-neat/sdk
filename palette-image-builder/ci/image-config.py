@@ -14,16 +14,20 @@ def configuration(owner, ref, sha, event='push', head_ref=''):
     branch_name = head_ref or ref.removeprefix('refs/heads/')
     branch = slug(branch_name)
     release = re.fullmatch(r'refs/tags/(v([0-9]+)\.([0-9]+)\.[0-9]+(?:\.[0-9]+)?)', ref)
-    if ref.startswith('refs/tags/') and not release:
-        raise ValueError('Release tags must use vX.Y.Z or vX.Y.Z.N')
-    repository = canonical if ref == 'refs/heads/main' or release else f'{canonical}-{branch}'
+    weekly = re.fullmatch(r'refs/tags/(v([0-9]+)\.([0-9]+)\.[0-9]+_weekly_B[0-9]+)', ref)
+    if ref.startswith('refs/tags/') and not (release or weekly):
+        raise ValueError('Release tags must use vX.Y.Z, vX.Y.Z.N, or vX.Y.Z_weekly_BNNNN')
+    repository = canonical if ref == 'refs/heads/main' or release or weekly else f'{canonical}-{branch}'
     if release:
         tags = [f'{canonical}:{release[1]}', f'{canonical}:v{release[2]}.{release[3]}-latest']
         cache = f'release-{release[2]}.{release[3]}'
+    elif weekly:
+        tags = [f'{canonical}:{weekly[1]}']
+        cache = f'release-{weekly[2]}.{weekly[3]}'
     else:
         tags = [f'{repository}:latest', f'{canonical}:{branch}']
         cache = branch
-    version = release[1] if release else f"{branch_name.replace('/', '_')}-{sha[:7]}"
+    version = (release or weekly)[1] if release or weekly else f"{branch_name.replace('/', '_')}-{sha[:7]}"
     return dict(repository=repository, canonical=canonical, commit=sha, version=version,
                 staged=f'{repository}:staged-{sha}', cache_scope=cache,
                 promotion_tags='\n'.join(dict.fromkeys(tags)), publish=str(event != 'pull_request').lower())
