@@ -56,15 +56,17 @@ function validateCatalog(value) {
 function resolveCatalog(catalog, { release, imageSdkVersion, arch, codeServer, vscode, testVersion, allowCandidate = false, allowSdkFallback = false }) {
   validateCatalog(catalog);
   const releaseLine = /^release-(\d+\.\d+)(?:-[a-f0-9]{7,40})?$/.exec(release || '')?.[1];
+  const preparationVersion = /^(\d+\.\d+\.\d+)-prep-[a-f0-9]{7,40}$/.exec(release || '')?.[1];
   const developmentRef = /^(?!release-|v?\d+\.\d+\.\d+)[A-Za-z0-9_][A-Za-z0-9_.-]*-[a-f0-9]{7,40}$/.test(release || '');
   // Branch images record their exact SDK identity separately from the Git ref.
   // Commit-suffixed development refs use that explicit mapping too. Release
   // branches additionally require the same major/minor line; neither uses the
   // platform version or the catalog build default.
-  const branchVersion = (releaseLine || developmentRef) && typeof imageSdkVersion === 'string' &&
+  const branchVersion = (releaseLine || developmentRef || preparationVersion) &&
+    (!preparationVersion || preparationVersion === imageSdkVersion) && typeof imageSdkVersion === 'string' &&
     VERSION.test(imageSdkVersion) && (!releaseLine || imageSdkVersion.startsWith(releaseLine + '.'))
     ? imageSdkVersion : undefined;
-  const normalized = /^v?(\d+\.\d+\.\d+(?:\.\d+)?)$/.exec(release || '')?.[1] || branchVersion;
+  const normalized = /^v?(\d+\.\d+\.\d+(?:\.\d+)?)(?:_weekly_B[0-9]+)?$/.exec(release || '')?.[1] || branchVersion;
   // Explicit test selections and known SDK policies always take precedence.
   let sdk = testVersion && allowCandidate ? testVersion : Object.keys(catalog.sdks).find(
     key => catalog.sdks[key].sdk_releases.includes(normalized));
@@ -79,6 +81,26 @@ function resolveCatalog(catalog, { release, imageSdkVersion, arch, codeServer, v
   if (!row.engines.some(engine => engine.code_server === codeServer && engine.vscode === vscode))
     throw Error('This code-server / VS Code engine pair has not been qualified');
   return { sdkVersion: sdk, status: row.status, ...row, sdkFallback: fallback, sdkRelease: release };
+}
+// A new image may add SDK aliases before its catalog reaches the CDN. Reuse
+// only an identical, still-qualified online cohort; online changes and explicit
+// release mappings retain authority. Equal/newer online revisions never merge.
+function withBundledReleaseMappings(catalog, bundled) {
+  validateCatalog(bundled);
+  if (bundled.revision <= catalog.revision) return catalog;
+  const result = structuredClone(catalog);
+  const mapped = new Set(Object.values(catalog.sdks).flatMap(row => row.sdk_releases));
+  for (const [key, row] of Object.entries(result.sdks)) {
+    const local = bundled.sdks[key];
+    if (row.status !== 'qualified' || local?.status !== 'qualified') continue;
+    const {sdk_releases: onlineReleases, ...onlinePolicy} = row;
+    const {sdk_releases: bundledReleases, ...bundledPolicy} = local;
+    if (!require('node:util').isDeepStrictEqual(onlinePolicy, bundledPolicy)) continue;
+    for (const release of bundledReleases) {
+      if (!mapped.has(release)) { row.sdk_releases.push(release); mapped.add(release); }
+    }
+  }
+  return result;
 }
 async function responseFrom(url, fetcher, signal) {
   for (let redirects = 0; redirects < 5; redirects++) {
@@ -203,6 +225,12 @@ class ComponentCatalog {
     let cliVersion = 'Unavailable';
     try { cliVersion = (await execute('codex', ['--version'], { timeout: 5000, env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('VSCODE_') && key !== 'ELECTRON_RUN_AS_NODE')) })).stdout.trim().replace(/^codex-cli\s+/, ''); } catch { /* Display unavailable. */ }
     this.detected = { sdkRelease: release, codeServer: server, installedCliVersion: cliVersion };
+    // The bundled file is committed with the image and its exact engine pins.
+    // Missing/invalid bundled data must not replace the validated online policy.
+    try {
+      const bundled = JSON.parse(await fs.readFile(path.join(this.context.extensionPath, 'components.json'), 'utf8'));
+      catalog = withBundledReleaseMappings(catalog, bundled);
+    } catch { /* Use the online/cached policy unchanged. */ }
     const resolved = resolveCatalog(catalog, { release, imageSdkVersion, arch: ARCHES[process.arch], codeServer: server,
       vscode: this.options.vscodeVersion, testVersion: env.SIMA_SDK_COMPONENT_TEST_VERSION,
       allowCandidate: env.SIMA_SDK_COMPONENTS_ALLOW_CANDIDATE === '1',
@@ -241,4 +269,4 @@ class ComponentCatalog {
     return { file, target };
   }
 }
-module.exports = { CATALOG_URL, IDS, ARCHES, validateCatalog, resolveCatalog, fetchCatalog, downloadArtifact, ComponentCatalog };
+module.exports = { CATALOG_URL, IDS, ARCHES, validateCatalog, resolveCatalog, withBundledReleaseMappings, fetchCatalog, downloadArtifact, ComponentCatalog };

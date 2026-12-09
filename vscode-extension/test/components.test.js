@@ -34,8 +34,8 @@ test('matching is exact for SDK release, engine pair and architecture', () => {
   }
   for (const change of [{release:'v3.0.0.3'}, {arch:'riscv64'}, {codeServer:'4.137.0'}, {vscode:'1.140.0'}])
     assert.throws(() => resolveCatalog(c, {...options, ...change}));
-  c.sdks['3.1.0'] = structuredClone(c.sdks['3.0.0']); c.sdks['3.1.0'].sdk_releases=['3.1.0'];
-  assert.equal(resolveCatalog(c, {...options, release:'v3.1.0'}).sdkVersion,'3.1.0');
+  c.sdks['3.2.0'] = structuredClone(c.sdks['3.0.0']); c.sdks['3.2.0'].sdk_releases=['3.2.0'];
+  assert.equal(resolveCatalog(c, {...options, release:'v3.2.0'}).sdkVersion,'3.2.0');
   c.sdks['3.0.0'].status = 'revoked';
   assert.throws(() => resolveCatalog(c, {...options, allowCandidate:true}), /revoked/);
 });
@@ -50,7 +50,7 @@ test('release branches use only an exact image SDK identity from the same releas
   }
   for (const change of [
     {imageSdkVersion: undefined}, {imageSdkVersion: '3.0'}, {imageSdkVersion: 'v3.0.0.2'},
-    {imageSdkVersion: '3.0.0.2-extra'}, {imageSdkVersion: '3.0.0.3'}, {imageSdkVersion: '3.1.0'},
+    {imageSdkVersion: '3.0.0.2-extra'}, {imageSdkVersion: '3.0.0.3'}, {imageSdkVersion: '3.2.0'},
     {release: 'release-3.1'}, {release: 'release-3.00'}, {release: 'release-3.0-extra'},
     {release: 'develop'}, {release: 'feature'}, {release: 'v3.0.0.3'},
   ]) {
@@ -96,7 +96,7 @@ test('release-branch identity preserves candidate, revocation, architecture and 
 });
 test('panel SDK fallback uses default pins for unmapped releases and preserves exact pins', () => {
   const catalog = qualified();
-  for (const release of ['v3.0.0.3', 'v3.1.0', 'develop-1234567', undefined]) {
+  for (const release of ['v3.0.0.3', 'v3.2.0', 'develop-1234567', undefined]) {
     const selected = resolveCatalog(catalog, {...options, release, allowSdkFallback: true});
     assert.equal(selected.sdkFallback, true);
     assert.equal(selected.sdkRelease, release);
@@ -105,14 +105,14 @@ test('panel SDK fallback uses default pins for unmapped releases and preserves e
   }
   const exact = resolveCatalog(catalog, {...options, allowSdkFallback: true});
   assert.equal(exact.sdkFallback, false);
-  catalog.sdks['3.1.0'] = structuredClone(catalog.sdks['3.0.0']);
-  catalog.sdks['3.1.0'].sdk_releases = ['3.1.0'];
-  catalog.sdks['3.1.0'].components.codex.version = '1.2.3';
-  assert.equal(resolveCatalog(catalog, {...options, release: '3.1.0', allowSdkFallback: true}).components.codex.version, '1.2.3');
-  catalog.sdks['3.1.0'].status = 'revoked';
-  assert.throws(() => resolveCatalog(catalog, {...options, release: '3.1.0', allowSdkFallback: true}), /revoked/);
-  catalog.sdks['3.1.0'].status = 'candidate';
-  const candidate = resolveCatalog(catalog, {...options, release: '3.1.0', allowSdkFallback: true});
+  catalog.sdks['3.2.0'] = structuredClone(catalog.sdks['3.0.0']);
+  catalog.sdks['3.2.0'].sdk_releases = ['3.2.0'];
+  catalog.sdks['3.2.0'].components.codex.version = '1.2.3';
+  assert.equal(resolveCatalog(catalog, {...options, release: '3.2.0', allowSdkFallback: true}).components.codex.version, '1.2.3');
+  catalog.sdks['3.2.0'].status = 'revoked';
+  assert.throws(() => resolveCatalog(catalog, {...options, release: '3.2.0', allowSdkFallback: true}), /revoked/);
+  catalog.sdks['3.2.0'].status = 'candidate';
+  const candidate = resolveCatalog(catalog, {...options, release: '3.2.0', allowSdkFallback: true});
   assert.equal(candidate.sdkFallback, true);
   assert.equal(candidate.status, 'candidate');
   assert.equal(candidate.components.codex.version, '1.2.3');
@@ -203,12 +203,13 @@ test('tagged image builds require a qualified matching cohort while development 
  const command=path.resolve(__dirname,'../../scripts/components-catalog.js');
  await fs.writeFile(file,JSON.stringify(candidate()));
  assert.notEqual(spawnSync(process.execPath,[command,'check-release',file,'v3.0.0.0']).status,0);
+ assert.notEqual(spawnSync(process.execPath,[command,'check-release',file,'v3.1.0_weekly_B3120']).status,0);
  assert.equal(spawnSync(process.execPath,[command,'check-release',file,'develop-test']).status,0);
  await fs.writeFile(file,JSON.stringify(qualified()));
  assert.equal(spawnSync(process.execPath,[command,'check-release',file,'v3.0.0.0']).status,0);
- assert.notEqual(spawnSync(process.execPath,[command,'check-release',file,'v3.1.0']).status,0);
+ assert.notEqual(spawnSync(process.execPath,[command,'check-release',file,'v3.2.0']).status,0);
  await fs.writeFile(file,JSON.stringify(original));
- for (const release of ['v3.0.0.1', 'v3.0.0.2']) {
+ for (const release of ['v3.0.0.1', 'v3.0.0.2', 'v3.1.0_weekly_B3120']) {
   assert.equal(spawnSync(process.execPath,[command,'check-release',file,release]).status,0);
  }
 });
@@ -310,4 +311,44 @@ test('panel candidate fallback prepares cached pinned artifacts offline without 
   assert.equal(service.snapshot().status, 'candidate');
   await fs.rm(file);
   await assert.rejects(service.artifact('codex'), {code: 'OFFLINE_ARTIFACT_UNAVAILABLE'});
+});
+
+test('weekly SDK identity selects the explicit cohort and preserves policy checks', () => {
+  for (const arch of ['amd64', 'arm64']) {
+    const weekly = {...options, arch, release: 'v3.1.0_weekly_B3120'};
+    assert.equal(resolveCatalog(original, weekly).sdkVersion, '3.0.0');
+    assert.equal(resolveCatalog(original, weekly).sdkFallback, false);
+    assert.throws(() => resolveCatalog(candidate(), weekly), /candidate/);
+    const revoked = qualified(); revoked.sdks['3.0.0'].status = 'revoked';
+    assert.throws(() => resolveCatalog(revoked, weekly), /revoked/);
+    assert.throws(() => resolveCatalog(original, {...weekly, codeServer: '4.100.0'}), /not been qualified/);
+  }
+  for (const release of ['v3.1.0_weekly_B', 'v3.1.0_weekly_B3120-extra', 'v3.2.0_weekly_B3120'])
+    assert.throws(() => resolveCatalog(original, {...options, release}), /No compatible/);
+});
+
+test('new bundled SDK aliases extend only an identical qualified older online cohort', () => {
+  const {withBundledReleaseMappings} = require('../src/components');
+  const older = structuredClone(original);
+  older.revision--;
+  older.sdks['3.0.0'].sdk_releases = older.sdks['3.0.0'].sdk_releases.filter(x => x !== '3.1.0');
+  const weekly = {...options, release: 'v3.1.0_weekly_B3120'};
+  const combined = withBundledReleaseMappings(older, original);
+  assert.equal(resolveCatalog(combined, weekly).sdkVersion, '3.0.0');
+  assert.equal(combined.revision, older.revision);
+  assert.ok(!older.sdks['3.0.0'].sdk_releases.includes('3.1.0'));
+  for (const status of ['revoked', 'candidate']) {
+    const online = structuredClone(older); online.sdks['3.0.0'].status = status;
+    assert.throws(() => resolveCatalog(withBundledReleaseMappings(online, original), weekly), /No compatible/);
+  }
+  for (const revision of [original.revision, original.revision + 1]) {
+    const online = {...structuredClone(older), revision};
+    assert.throws(() => resolveCatalog(withBundledReleaseMappings(online, original), weekly), /No compatible/);
+  }
+  const changed = structuredClone(older);
+  changed.sdks['3.0.0'].components.codex.version = '1.2.3';
+  assert.throws(() => resolveCatalog(withBundledReleaseMappings(changed, original), weekly), /No compatible/);
+  const explicit = structuredClone(older);
+  explicit.sdks['3.1.0'] = {...structuredClone(older.sdks['3.0.0']), sdk_releases: ['3.1.0'], status: 'revoked'};
+  assert.throws(() => resolveCatalog(withBundledReleaseMappings(explicit, original), weekly), /revoked/);
 });

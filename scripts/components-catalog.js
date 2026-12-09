@@ -30,7 +30,7 @@ async function main() {
   const catalog = validateCatalog(JSON.parse(fs.readFileSync(manifest, 'utf8')));
   if (command === 'validate') { console.log('SDK component manifest is valid'); return; }
   if (command === 'check-release') {
-    const release = /^v?(\d+\.\d+\.\d+(?:\.\d+)?)$/.exec(sdk || '')?.[1];
+    const release = /^v?(\d+\.\d+\.\d+(?:\.\d+)?)(?:_weekly_B[0-9]+)?$/.exec(sdk || '')?.[1];
     if (!release) return; // Development image identity is never treated as a qualified SDK release.
     const selected = catalog.sdks[catalog.build_sdk_version];
     if (!selected.sdk_releases.includes(release) || selected.status !== 'qualified')

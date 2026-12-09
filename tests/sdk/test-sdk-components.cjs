@@ -135,3 +135,45 @@ test('install requires an expected exact managed version and delegates to the en
     assert.equal(blocked.calls.length, 0);
   }
 });
+
+test('setup resolves weekly and preparation image metadata against the older published catalog', async t => {
+  const {spawnSync} = require('node:child_process');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sdk-weekly-resolver-'));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
+  const manifest = path.resolve(__dirname, '../../deps/manifest.json');
+  const remote = structuredClone(fixture);
+  remote.revision--;
+  remote.sdks['3.0.0'].sdk_releases = remote.sdks['3.0.0'].sdk_releases.filter(x => x !== '3.1.0');
+  for (const ref of ['v3.1.0_weekly_B3120', '3.1.0-prep-d716c3ad']) {
+    const releaseFile = path.join(root, 'sdk-release');
+    const writer = spawnSync('bash', [path.resolve(__dirname, '../../scripts/write-sdk-release.sh')], {
+      encoding: 'utf8', env: {...process.env, SDK_RELEASE_FILE: releaseFile, SDK_DEPS_MANIFEST: manifest,
+        SDK_RELEASE_REF: ref, SDK_GIT_BRANCH: '3.1.0-prep', SDK_GIT_HASH: 'd716c3ad',
+        NEAT_CORE_STATUS_FILE: path.join(root, 'no-core-status')},
+    });
+    assert.equal(writer.status, 0, writer.stderr);
+    let offline = false;
+    const service = createComponentService({spawn: () => upstreamVersion,
+      Catalog: class extends ComponentCatalog {
+        constructor(context, detected) {
+          super({...context, extensionPath: path.resolve(__dirname, '../..'),
+            globalStorageUri: {fsPath: path.join(root, ref)}}, {...detected,
+            releaseText: require('node:fs').readFileSync(releaseFile, 'utf8'),
+            fetchCatalog: async () => {if (offline) throw Error('offline'); return structuredClone(remote);},
+            execute: async () => ({stdout: 'codex-cli 0.153.4'})});
+        }
+      }});
+    for (const source of ['online', 'offline']) {
+      offline = source === 'offline';
+      const result = await resolveComponents(service);
+      assert.equal(result.sdk_release, ref);
+      assert.equal(result.cohort, '3.0.0');
+      assert.equal(result.source, source);
+      assert.equal(result.extensions['openai.chatgpt'], fixture.sdks['3.0.0'].components.codex.version);
+    }
+    offline = false;
+    remote.sdks['3.0.0'].status = 'revoked';
+    await assert.rejects(resolveComponents(service), /No compatible/);
+    remote.sdks['3.0.0'].status = 'qualified';
+  }
+});
