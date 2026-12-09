@@ -1,5 +1,6 @@
 """pib: SiMa.ai Palette Image Builder. Runs inside the PIB container."""
 import argparse
+import binascii
 import contextlib
 import hashlib
 import gzip
@@ -16,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 import yaml
@@ -1217,28 +1219,73 @@ FIT_EXC = ("data", "data-size", "data-position", "data-offset")  # never part of
 SHA256_DER = bytes.fromhex("3031300d060960864801650304020105000420")  # PKCS#1 DigestInfo prefix
 
 
+def fdt_header(b):
+    """(total size, struct offset, struct end, strings offset, strings end) of a device tree blob
+    that passes libfdt's fdt_check_header (which does not know where the blob ends), else None."""
+    if len(b) < 40:
+        return None
+    magic, total, off_struct, off_strings, off_rsv, version, last, _, size_strings, size_struct = \
+        struct.unpack(">10I", b[:40])
+    # each block within the tree; before v17 the struct size is unused
+    hdr = 40 if version >= 17 else 36 if version >= 3 else 32
+    end_struct, end_strings = (off_struct + size_struct, off_strings + size_strings) if version >= 17 else (total, total)
+    if magic != 0xd00dfeed or not hdr <= total or last > 17 or version < max(2, last) or not \
+            (hdr <= off_rsv <= total and hdr <= off_struct <= end_struct <= total
+             and hdr <= off_strings and off_strings + size_strings <= total):
+        return None
+    return total, off_struct, end_struct, off_strings, end_strings
+
+
 def fdt_parse(b):
     """(nodes, tags, struct offset, strings offset, total size) of a device tree blob:
-    nodes is {path: {property: bytes}}, tags [(tag, offset, next, name)] in the struct block."""
-    magic, total, off_struct, off_strings, _, _, _, _, _, size_struct = struct.unpack(">10I", b[:40])
-    if magic != 0xd00dfeed or total > len(b):
+    nodes is {path: {property: bytes}} in tree order, tags [(tag, offset, next, name)] in the struct block."""
+    h = fdt_header(b)
+    if not h:
         raise ValueError("not a device tree")
-    s = b[off_struct:off_struct + size_struct]
-    nodes, tags, path, o = {}, [], [], 0
+    total, off_struct, end_struct, off_strings, end_strings = h
+    if total > len(b):
+        raise ValueError("the tree runs past the end of the file")
+    off_rsv = struct.unpack(">I", b[16:20])[0]
+    for e in range(off_rsv, total - 15, 16):  # as fdt_num_mem_rsv: the map ends with a zero-size entry
+        if not int.from_bytes(b[e + 8:e + 16], "big"):
+            break
+    else:
+        raise ValueError("the memory reservation map has no end")
+    s = b[off_struct:end_struct]
+    nodes, tags, path, kids, o = {}, [], [], [], 0
     while True:
         tag, n, name = int.from_bytes(s[o:o + 4], "big"), o + 4, None
+        if tag != 1 and not tags:
+            raise ValueError("the tree does not start with its root node")
+        if tags and not path and tag != 9:  # as fdt_check_full
+            raise ValueError("the tree goes on after its root node")
         if tag == 1:    # begin node: name, NUL, padded to 4 bytes
             end = s.index(b"\0", n)
-            path.append(s[n:end].decode())
+            leaf = s[n:end].decode()
+            if "/" in leaf:  # pib keys nodes by path
+                raise ValueError(f"node name {leaf!r} has a '/'")
+            if leaf and not path:
+                raise ValueError("the root node has a name")
+            # libfdt finds "x" as "x" or the first "x@...": a sibling it could take instead is refused
+            if kids and any(leaf == k or "@" not in k and leaf.split("@")[0] == k
+                            or "@" not in leaf and k.split("@")[0] == leaf for k in kids[-1]):
+                raise ValueError(f"node {leaf} next to a node libfdt could find in its place")
+            if kids:
+                kids[-1].append(leaf)
+            kids.append([])
+            path.append(leaf)
             name, n = "/" + "/".join(path[1:]), (end + 4) & ~3
             nodes[name] = {}
         elif tag == 2:  # end node
             path.pop()
+            kids.pop()
         elif tag == 3:  # property: length, name offset, value padded to 4 bytes
             ln, nameoff = struct.unpack(">2I", s[n:n + 8])
-            strings = b[off_strings + nameoff:]
+            strings = b[off_strings + nameoff:end_strings]  # as libfdt's fdt_get_string
             name = strings[:strings.index(b"\0")].decode()
-            nodes["/" + "/".join(path[1:])][name] = s[n + 8:n + 8 + ln]
+            if kids[-1]:  # libfdt reads a node's properties only up to its first subnode
+                raise ValueError(f"property {name} after a subnode")
+            nodes["/" + "/".join(path[1:])].setdefault(name, s[n + 8:n + 8 + ln])  # libfdt takes the first
             n = (n + 8 + ln + 3) & ~3
         elif tag not in (4, 9) or n > len(s):
             raise ValueError("bad device tree structure")
@@ -1279,50 +1326,115 @@ def text(prop):
     return (prop or b"").rstrip(b"\0").decode(errors="replace")
 
 
+def cstr(prop):
+    """A property as C reads it: up to its first NUL."""
+    return (prop or b"").split(b"\0")[0].decode(errors="replace")
+
+
+def children(nodes, parent):
+    return [p for p in nodes if p != "/" and (p.rsplit("/", 1)[0] or "/") == parent]
+
+
+def subnode(nodes, parent, name):
+    """libfdt's fdt_subnode_offset: the first child called name or name@<unit>."""
+    return next((p for p in children(nodes, parent)
+                 if p.rsplit("/", 1)[1] == name or p.rsplit("/", 1)[1].startswith(name + "@")), None)
+
+
+def u32(props, name):
+    v = props.get(name)
+    if v is None or len(v) != 4:
+        raise ValueError(f"{name} is not one 32-bit cell")
+    return int.from_bytes(v, "big")
+
+
+def image_data(fit, total, props):
+    """An image's bytes where U-Boot's fit_image_get_data_and_size finds them."""
+    if "data-position" in props or "data-offset" in props:
+        pos = u32(props, "data-position") if "data-position" in props \
+            else ((total + 3) & ~3) + u32(props, "data-offset")  # after the tree, 4-aligned
+        size = u32(props, "data-size")
+        if pos + size > len(fit):
+            raise ValueError("its external data runs past the end of the file")
+        return fit[pos:pos + size]
+    if "data" not in props:
+        raise ValueError("it has no data")
+    return props["data"]
+
+
 def required_keys(*blobs):
     """{modulus: (name hint, exponent)} of every key marked required = "conf" in the
     device trees embedded in the given U-Boot images."""
     keys = {}
     for b in blobs:
         for m in re.finditer(re.escape(FDT_MAGIC), b):
-            try:
-                nodes = fdt_parse(b[m.start():])[0]
-            except (ValueError, IndexError, struct.error):
+            if not fdt_header(b[m.start():]):
                 continue
-            for path, props in nodes.items():
-                if path.startswith("/signature/") and text(props.get("required")) == "conf" \
-                        and "rsa,modulus" in props:
-                    keys[props["rsa,modulus"]] = (
-                        text(props.get("key-name-hint")),
-                        int.from_bytes(props.get("rsa,exponent", b"\x01\x00\x01"), "big"))
+            try:
+                nodes, _, _, _, total = fdt_parse(b[m.start():])
+            except (ValueError, IndexError, struct.error) as e:
+                die(f"U-Boot holds a device tree pib cannot read ({e}); its FIT keys cannot be checked")
+            sig = subnode(nodes, "/", "signature")  # U-Boot reads only this node's children
+            mine = {nodes[k]["rsa,modulus"]: (cstr(nodes[k].get("key-name-hint")),
+                                              int.from_bytes(nodes[k].get("rsa,exponent", b"\x01\x00\x01"), "big"))
+                    for k in (children(nodes, sig) if sig else [])
+                    if cstr(nodes[k].get("required")) == "conf" and "rsa,modulus" in nodes[k]}
+            try:  # the multi-DTB container: a FIT of device trees, each checked on its own
+                imgs = children(nodes, "/images")
+                container = imgs and all(image_data(b[m.start():], total, nodes[i])[:4] == FDT_MAGIC for i in imgs)
+            except ValueError:
+                container = False
+            if not mine and not container:
+                die(f"U-Boot's device tree {text(nodes.get('/', {}).get('model'))!r} requires no FIT key; "
+                    "a board using it would boot an unsigned kernel")
+            keys.update(mine)
     return keys
 
 
+# U-Boot's hash algorithms (common/hash.c) in sima_modalix_defconfig; only sha256 guards an image
+FIT_HASHES = {**{a: lambda d, a=a: hashlib.new(a, d).digest() for a in ("md5", "sha1", "sha256")},
+              "crc32": lambda d: zlib.crc32(d).to_bytes(4, "big"),
+              "crc16-ccitt": lambda d: binascii.crc_hqx(d, 0).to_bytes(2, "big")}
+
+
 def fit_check(fit, keys):
-    """Die unless the FIT's default configuration is signed by every key in keys, the
-    signature covers the configuration and its images, and each image matches its hash."""
+    """Die unless the FIT's configuration "conf" (what the boards boot) is signed by every key in
+    keys, the signature covers the configuration and its images, and each image matches its hashes."""
     try:
         nodes, tags, off_struct, off_strings, total = fdt_parse(fit)
+        if tags[-1][2] != struct.unpack(">I", fit[36:40])[0]:  # as U-Boot's fdt_find_regions
+            raise ValueError("the struct block does not end at FDT_END")
     except (ValueError, IndexError, struct.error) as ex:
         die(f"the kernel fitImage is not a FIT: {ex}")
-    conf = "/configurations/" + text(nodes.get("/configurations", {}).get("default"))
+    for p in nodes:  # U-Boot's fdt_check_no_at, and fdt_find_regions' 200-byte path buffer and depth
+        if p.count("/") >= 32:
+            die(f"the kernel fitImage nests nodes deeper than U-Boot reads ({p[:40]}...)")
+        if "@" in p:
+            die(f"the kernel fitImage has a node name with '@' ({p}); U-Boot refuses it")
+        if p != "/" and len(p.rsplit("/", 1)[0] or "/") + 2 + len(p.rsplit("/", 1)[1]) >= 200:
+            die(f"the kernel fitImage has a node path too long for U-Boot ({p[:40]}...)")
+    conf = "/configurations/conf"  # bootm ${fit_addr}#conf
     if conf not in nodes:
-        die("the kernel fitImage has no default configuration")
-    if f"/images/{text(nodes[conf].get('kernel'))}" not in nodes:
-        die("the kernel fitImage's default configuration has no kernel")
+        die("the kernel fitImage has no configuration 'conf', which the boards boot")
+    if f"/images/{cstr(nodes[conf].get('kernel'))}" not in nodes:
+        die("the kernel fitImage's configuration 'conf' has no kernel")
     images = sorted({f"/images/{v}" for k, val in nodes[conf].items() if k != "description"
                      for v in text(val).split("\0") if f"/images/{v}" in nodes})
-    sigs = [p for p, props in nodes.items()
-            if p.startswith(conf + "/") and "value" in props and "hashed-nodes" in props]
+    hashes = {i: [h for h in children(nodes, i) if h.rsplit("/", 1)[1].startswith("hash")] for i in images}
+    sigs = [p for p in children(nodes, conf) if p.rsplit("/", 1)[1].startswith("signature")]
     for modulus, (hint, exponent) in keys.items():
         for sig in sigs:
             props = nodes[sig]
-            if text(props.get("algo")).split(",")[0] != "sha256" or \
-                    text(props.get("padding")) not in ("", "pkcs-1.5"):
-                continue  # only sha256 with PKCS#1 v1.5 padding is checked here
+            if cstr(props.get("algo")) != "sha256,rsa2048" or props.get("padding", b"pkcs-1.5\0") != b"pkcs-1.5\0" \
+                    or len(props.get("value", b"")) != len(modulus) or not props.get("hashed-nodes", b"").endswith(b"\0") \
+                    or props["hashed-nodes"].count(b"\0") > 100 or len(props.get("hashed-strings", b"12345678")) != 8:
+                continue  # the only algorithm U-Boot's rsa2048 key verifies, as U-Boot reads it
             inc = text(props["hashed-nodes"]).split("\0")
+            regions = fit_regions(tags, inc)
+            if len(regions) >= 20 + 7 * len(inc) - 1:  # U-Boot's "Too many hash regions"
+                continue
             h = hashlib.sha256()
-            for a, z in fit_regions(tags, inc):
+            for a, z in regions:
                 h.update(fit[off_struct + a:off_struct + z])
             if "hashed-strings" in props:
                 h.update(fit[off_strings:off_strings + int.from_bytes(props["hashed-strings"][4:8], "big")])
@@ -1331,8 +1443,7 @@ def fit_check(fit, keys):
             got = pow(int.from_bytes(props["value"], "big"), exponent, int.from_bytes(modulus, "big"))
             if got.to_bytes(k, "big") != want:
                 continue
-            hashes = [p for p in nodes if "value" in nodes[p] and p.rsplit("/", 1)[0] in images]
-            missing = [n for n in (conf, *images, *hashes) if n not in inc]
+            missing = [n for n in (conf, *images, *sum(hashes.values(), [])) if n not in inc]
             if missing:
                 die(f"the kernel FIT signature does not cover {', '.join(missing)}")
             break
@@ -1340,21 +1451,23 @@ def fit_check(fit, keys):
             die(f"the kernel fitImage is not signed by U-Boot's required key {hint!r}; "
                 "a secure-boot board would not boot it")
     for img in images:
-        props = nodes[img]
-        if "data" in props:
-            data = props["data"]
-        else:  # external data: absolute, or relative to the end of the tree (4-aligned)
-            size = int.from_bytes(props.get("data-size", b""), "big")
-            pos = int.from_bytes(props["data-position"], "big") if "data-position" in props \
-                else ((total + 3) & ~3) + int.from_bytes(props.get("data-offset", b""), "big")
-            data = fit[pos:pos + size]
-        hs = [h for hp, h in nodes.items() if hp.startswith(img + "/hash") and "value" in h
-              and text(h.get("algo")) in hashlib.algorithms_guaranteed]  # crc32 and the like are skipped
-        if not hs:
+        try:
+            data = image_data(fit, total, nodes[img])
+        except ValueError as e:
+            die(f"the kernel fitImage: {img}: {e}")
+        strong = False
+        for hp in hashes[img]:  # as U-Boot's fit_image_check_hash on the board
+            h = nodes[hp]
+            if len(h.get("uboot-ignore", b"")) == 4 and h["uboot-ignore"] != bytes(4):
+                continue
+            algo = cstr(h.get("algo"))
+            if algo not in FIT_HASHES or "value" not in h:
+                die(f"the kernel fitImage: {hp} is a hash U-Boot cannot check")
+            if FIT_HASHES[algo](data) != h["value"]:
+                die(f"the kernel fitImage: {img} does not match its {algo} hash")
+            strong |= algo == "sha256"
+        if not strong:
             die(f"the kernel fitImage: {img} has no hash that can be checked")
-        for h in hs:
-            if hashlib.new(text(h["algo"]), data).digest() != h["value"]:
-                die(f"the kernel fitImage: {img} does not match its {text(h['algo'])} hash")
 
 
 FIP_MAGIC = 0xAA640001
@@ -1511,7 +1624,7 @@ def check_rotpk(root):
 def check_secure_boot(root, dev):
     """securepalette: the kernel FIT must verify against the keys U-Boot requires."""
     boot = Path(root) / "boot"
-    keys = required_keys((boot / "u-boot.bin").read_bytes(), (boot / "fip.bin").read_bytes())
+    keys = required_keys((boot / "u-boot.bin").read_bytes())  # = fip.bin's BL33 (check_fip_uboot)
     if not keys:
         die("U-Boot holds no required FIT key; a secure-boot board would not verify the kernel")
     if not dev and any(hint == "dev" for hint, _ in keys.values()):
