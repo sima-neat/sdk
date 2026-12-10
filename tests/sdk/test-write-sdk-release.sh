@@ -83,8 +83,11 @@ grep -Fxq 'Neat Core = not bundled' "${tmpdir}/daily-release" || fail "daily une
 
 echo "sdk release metadata tests passed"
 
-SDK_RELEASE_FILE="${tmpdir}/defaults" NEAT_CORE_STATUS_FILE="${tmpdir}/missing" \
-  env -u BASE_SDK_VERSION -u SDK_APT_CHANNEL "${WRITER}"
-grep -Fxq 'Platform Base = 3.1.0' "${tmpdir}/defaults"
-grep -Fxq 'Platform Channel = daily' "${tmpdir}/defaults"
-grep -Fxq 'Neat Core = not bundled' "${tmpdir}/defaults"
+# The writer has no platform defaults: the image build always passes both.
+for missing in BASE_SDK_VERSION SDK_APT_CHANNEL; do
+  if SDK_RELEASE_FILE="${tmpdir}/defaults" NEAT_CORE_STATUS_FILE="${tmpdir}/missing" \
+      BASE_SDK_VERSION=3.0.0 SDK_APT_CHANNEL=release env -u "${missing}" "${WRITER}" 2>"${tmpdir}/defaults.err"; then
+    fail "writer accepted a missing ${missing}"
+  fi
+  grep -Fq "${missing} is required" "${tmpdir}/defaults.err" || fail "missing ${missing} error was unclear"
+done

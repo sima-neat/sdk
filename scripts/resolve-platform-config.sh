@@ -6,6 +6,9 @@ pre_release_base="${PRE_RELEASE_BASE:-}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 manifest_path="${SDK_DEPS_MANIFEST:-${script_dir}/../deps/manifest.json}"
 stable_base_sdk_version="${STABLE_BASE_SDK_VERSION:-}"
+explicit_stable_base_sdk_version="${stable_base_sdk_version}"
+shared_tooling_path="${SDK_SHARED_TOOLING:-${script_dir}/../deps/shared-tooling.json}"
+sysroot_resolver="${SDK_SYSROOT_RESOLVER:-}"
 github_ref_type="${GITHUB_REF_TYPE:-branch}"
 github_ref_name="${GITHUB_REF_NAME:-local}"
 release_url="${PRE_RELEASE_RELEASE_URL:-}"
@@ -43,10 +46,92 @@ emit() {
   local channel="$1"
   local requested="$2"
   local resolved="$3"
+  local firmware="${4:-}"
 
   printf 'sdk_apt_channel=%s\n' "${channel}"
   printf 'requested_pre_release_base=%s\n' "${requested}"
   printf 'base_sdk_version=%s\n' "${resolved}"
+  printf 'elxr_version=%s\n' "${firmware}"
+}
+
+manifest_firmware() {
+  python3 - "${manifest_path}" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as manifest_file:
+    value = json.load(manifest_file).get("elxr_version")
+print(value if isinstance(value, str) else "")
+PY
+}
+
+# Download the shared sima-neat/.github resolver at the commit pinned in
+# deps/shared-tooling.json and refuse it unless its SHA256 matches.
+fetch_shared_resolver() {
+  local destination="$1"
+  local fields repository commit expected actual
+  fields="$(python3 - "${shared_tooling_path}" <<'PY'
+import json
+import re
+import sys
+
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+repository, commit, digest = data.get("repository"), data.get("commit"), data.get("resolve_sysroot_sha256")
+if (not isinstance(repository, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+        or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
+        or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+    raise SystemExit("shared tooling pin must name a repository, a full commit and a SHA256")
+print(repository, commit, digest)
+PY
+  )" || die "invalid shared tooling pin in ${shared_tooling_path}"
+  read -r repository commit expected <<< "${fields}"
+  "${curl_command}" -fsSL --retry 4 --retry-all-errors \
+    "https://raw.githubusercontent.com/${repository}/${commit}/scripts/resolve_sysroot.py" > "${destination}" || \
+    die "could not download the shared sysroot resolver from ${repository}@${commit}"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "${destination}" | awk '{print $1}')"
+  else
+    actual="$(shasum -a 256 "${destination}" | awk '{print $1}')"
+  fi
+  [[ "${actual}" == "${expected}" ]] || \
+    die "shared sysroot resolver SHA256 ${actual} differs from pinned ${expected}"
+}
+
+# The manifest's elxr_version (plus an optional official sdk.sysroot-version
+# pin) is the whole platform selection. The shared resolver turns it into the
+# apt channel and exact platform version, for daily, pre-release and official.
+resolve_from_manifest() {
+  local firmware="$1"
+  local workdir receipt fields channel version
+  workdir="$(mktemp -d)"
+  receipt="${workdir}/receipt.json"
+  if [[ -z "${sysroot_resolver}" ]]; then
+    sysroot_resolver="${workdir}/resolve_sysroot.py"
+    fetch_shared_resolver "${sysroot_resolver}"
+  fi
+  if ! python3 -I "${sysroot_resolver}" --manifest "${manifest_path}" --receipt "${receipt}" >/dev/null; then
+    rm -rf "${workdir}"
+    die "shared sysroot resolver refused ${manifest_path} (elxr_version ${firmware})"
+  fi
+  if ! fields="$(python3 - "${receipt}" "${firmware}" <<'PY'
+import json
+import sys
+
+receipt = json.load(open(sys.argv[1], encoding="utf-8"))
+channel, version = receipt.get("channel"), receipt.get("sysroot_version")
+if receipt.get("elxr_version") != sys.argv[2]:
+    raise SystemExit("resolver receipt names a different elxr_version")
+if channel not in ("daily", "pre-release", "release") or not isinstance(version, str) or not version:
+    raise SystemExit("resolver receipt has no usable channel and sysroot_version")
+print(channel, version)
+PY
+  )"; then
+    rm -rf "${workdir}"
+    die "unusable shared resolver receipt for ${firmware}"
+  fi
+  rm -rf "${workdir}"
+  read -r channel version <<< "${fields}"
+  emit "${channel}" "" "${version}" "${firmware}"
 }
 
 is_protected_ref() {
@@ -55,7 +140,20 @@ is_protected_ref() {
      "${github_ref_name}" == release-* ]]
 }
 
+if [[ -n "${pre_release_base}" && "${github_ref_type}" == tag ]]; then
+  die "PRE_RELEASE_BASE=${pre_release_base} is not allowed for tag ${github_ref_name}; tagged SDKs use the platform selected in deps/manifest.json"
+fi
+
+if [[ -z "${pre_release_base}" && -z "${explicit_stable_base_sdk_version}" ]]; then
+  firmware="$(manifest_firmware)" || die "could not read elxr_version from ${manifest_path}"
+  if [[ -n "${firmware}" ]]; then
+    resolve_from_manifest "${firmware}"
+    exit 0
+  fi
+fi
+
 if [[ -z "${pre_release_base}" ]]; then
+  # Manifests without elxr_version keep the older stable-release selection.
   emit release "" "${stable_base_sdk_version}"
   exit 0
 fi

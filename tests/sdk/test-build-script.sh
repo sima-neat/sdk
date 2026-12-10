@@ -29,7 +29,8 @@ chmod +x "${TMP_DIR}/bin/curl"
 run_build() {
   DOCKER_ARGS_LOG="${TMP_DIR}/docker-args" \
     PATH="${TMP_DIR}/bin:${PATH}" \
-    SDK_APT_CHANNEL="${SDK_APT_CHANNEL:-release}" \
+    SDK_APT_CHANNEL="${SDK_APT_CHANNEL:-}" \
+    SDK_SYSROOT_RESOLVER="${SDK_SYSROOT_RESOLVER:-${ROOT_DIR}/tests/sdk/fake-resolve-sysroot.py}" \
     DOCKER_PLATFORM=linux/amd64 \
     NEAT_CORE_SOURCE_REF=1111111111111111111111111111111111111111 \
     NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222 \
@@ -179,7 +180,10 @@ assert_arg SDK_PLATFORM_ONLY=0
 assert_arg NEAT_CORE_SOURCE_REASON=
 assert_arg NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222
 
-# The unconfigured preparation build pins B3120 and bundles Core/Apps.
+# With no platform overrides, the build follows elxr_version in deps/manifest.json
+# (resolved here by the offline fake resolver) and bundles Core/Apps.
+read -r manifest_channel manifest_version _ < <(
+  python3 "${ROOT_DIR}/tests/sdk/fake-resolve-sysroot.py" --manifest "${ROOT_DIR}/deps/manifest.json" --receipt /dev/null --expect)
 cat > "${TMP_DIR}/Packages" <<'EOF'
 Package: simaai-palette-modalix
 Version: 3.0.0~git202609090314.abcdef0-1211
@@ -193,12 +197,13 @@ env -u SDK_APT_CHANNEL -u BASE_SDK_VERSION \
   DOCKER_ARGS_LOG="${TMP_DIR}/docker-args" PATH="${TMP_DIR}/bin:${PATH}" \
   PRE_RELEASE_PACKAGES_FILE="${TMP_DIR}/Packages" SDK_PKG_LIST=libpgm-dev DOCKER_PLATFORM=linux/amd64 \
   GITHUB_REF_NAME=3.1.0-prep GITHUB_REF_TYPE=branch \
+  SDK_SYSROOT_RESOLVER="${ROOT_DIR}/tests/sdk/fake-resolve-sysroot.py" \
   NEAT_CORE_SOURCE_REF=1111111111111111111111111111111111111111 \
   NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222 \
-  BUILDX_OUTPUT=load "${ROOT_DIR}/build.sh" example/sdk default-b3120
-assert_arg SDK_APT_CHANNEL=daily
+  BUILDX_OUTPUT=load "${ROOT_DIR}/build.sh" example/sdk manifest-default
+assert_arg "SDK_APT_CHANNEL=${manifest_channel}"
 assert_arg SDK_CROSS_TOOLCHAIN_IMAGE=debian:trixie
-assert_arg BASE_SDK_VERSION=3.1.0~git202612020244.3e3b68e-3120
+assert_arg "BASE_SDK_VERSION=${manifest_version}"
 assert_arg NEAT_CORE_SOURCE_REF=1111111111111111111111111111111111111111
 assert_arg NEAT_APPS_SOURCE_REF=2222222222222222222222222222222222222222
 assert_arg SDK_PKG_LIST=libpgm-dev
@@ -217,6 +222,31 @@ assert_arg SDK_PLATFORM_ONLY=1
 assert_arg NEAT_CORE_SOURCE_REF=
 assert_arg NEAT_APPS_SOURCE_REF=
 assert_arg 'NEAT_CORE_SOURCE_REASON=platform-only SDK does not bundle Core'
+
+# A channel that disagrees with the manifest's platform needs an explicit version.
+other_channel=release
+[[ "${manifest_channel}" == release ]] && other_channel=daily
+if SDK_APT_CHANNEL="${other_channel}" run_build "${ROOT_DIR}/build.sh" example/sdk mismatch \
+    >"${TMP_DIR}/mismatch.out" 2>"${TMP_DIR}/mismatch.err"; then
+  echo "A channel that disagrees with the manifest was accepted." >&2
+  exit 1
+fi
+grep -Fq "differs from the manifest" "${TMP_DIR}/mismatch.err"
+
+# An explicit version needs an explicit channel.
+if env -u SDK_APT_CHANNEL DOCKER_ARGS_LOG="${TMP_DIR}/docker-args" PATH="${TMP_DIR}/bin:${PATH}" \
+    BASE_SDK_VERSION=3.0.0~pre2372 DOCKER_PLATFORM=linux/amd64 \
+    "${ROOT_DIR}/build.sh" example/sdk no-channel >"${TMP_DIR}/no-channel.out" 2>"${TMP_DIR}/no-channel.err"; then
+  echo "BASE_SDK_VERSION without SDK_APT_CHANNEL was accepted." >&2
+  exit 1
+fi
+grep -Fq "needs SDK_APT_CHANNEL" "${TMP_DIR}/no-channel.err"
+
+# Neither build.sh nor the Dockerfile may carry a platform build default.
+if grep -Eq '~git[0-9]{12}\.[0-9a-f]+-[0-9]+' "${ROOT_DIR}/build.sh" "${ROOT_DIR}/Dockerfile" "${ROOT_DIR}/scripts/write-sdk-release.sh"; then
+  echo "A platform build is hard-coded; select it with elxr_version in deps/manifest.json." >&2
+  exit 1
+fi
 
 # Master pre-release builds retain Core and Apps without an override flag.
 SDK_APT_CHANNEL=pre-release BASE_SDK_VERSION=3.0.0~pre2372 \

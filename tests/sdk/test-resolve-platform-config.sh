@@ -88,9 +88,20 @@ for protected_ref in main release-3.0 develop codex/test local; do
   grep -Fxq 'base_sdk_version=3.0.0' <<< "${stable}" || fail "${protected_ref} stable version was incorrect"
 done
 
-manifest_stable="$(STABLE_BASE_SDK_VERSION='' PRE_RELEASE_BASE='' PRE_RELEASE_PACKAGES_FILE=/missing GITHUB_REF_TYPE=branch GITHUB_REF_NAME=develop run_resolver)"
-grep -Fxq 'sdk_apt_channel=release' <<< "${manifest_stable}" || fail "develop did not default to release"
-grep -Fxq 'base_sdk_version=3.1.0' <<< "${manifest_stable}" || fail "manifest platform version was not selected"
+# A manifest without elxr_version keeps the older stable-release selection.
+python3 - "${ROOT_DIR}/deps/manifest.json" "${tmpdir}/legacy-manifest.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+manifest = json.loads(Path(sys.argv[1]).read_text())
+manifest.pop("elxr_version", None)
+Path(sys.argv[2]).write_text(json.dumps(manifest))
+PY
+legacy_platform="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platform-version"])' "${tmpdir}/legacy-manifest.json")"
+manifest_stable="$(SDK_DEPS_MANIFEST="${tmpdir}/legacy-manifest.json" STABLE_BASE_SDK_VERSION='' PRE_RELEASE_BASE='' PRE_RELEASE_PACKAGES_FILE=/missing GITHUB_REF_TYPE=branch GITHUB_REF_NAME=develop run_resolver)"
+grep -Fxq 'sdk_apt_channel=release' <<< "${manifest_stable}" || fail "legacy manifest did not default to release"
+grep -Fxq "base_sdk_version=${legacy_platform}" <<< "${manifest_stable}" || fail "manifest platform version was not selected"
 floating="$(PRE_RELEASE_BASE=3.0.0 GITHUB_REF_TYPE=branch GITHUB_REF_NAME=develop run_resolver)"
 grep -Fxq 'sdk_apt_channel=daily' <<< "${floating}" || fail "explicit daily channel was not selected"
 grep -Fxq 'base_sdk_version=3.0.0~git202609090314.abcdef0-4460' <<< "${floating}" || fail "floating selector did not choose newest version"
@@ -236,8 +247,11 @@ done
 docker_workflow="${ROOT_DIR}/.github/workflows/docker-build.yml"
 grep -Fq 'pre_release_base:' "${docker_workflow}" || \
   fail "manual workflow dispatch does not expose a pre-release selector"
-grep -Fq "PRE_RELEASE_BASE: \${{ inputs.pre_release_base || '3.1.0~git202612020244.3e3b68e-3120' }}" "${docker_workflow}" || \
-  fail "workflow does not default to B3120 while retaining the manual selector"
+grep -Fxq "          PRE_RELEASE_BASE: \${{ inputs.pre_release_base }}" "${docker_workflow}" || \
+  fail "workflow must pass the manual selector through without a default; the manifest selects the platform"
+if grep -Eq '~git[0-9]{12}\.[0-9a-f]+-[0-9]+|~pre[0-9]+' "${docker_workflow}"; then
+  fail "workflow hard-codes a platform build; select it with elxr_version in deps/manifest.json"
+fi
 if grep -Fq "inputs.pre_release_base || '3.0.0'" "${docker_workflow}" || \
    grep -Fq 'vars.PRE_RELEASE_BASE' "${docker_workflow}"; then
   fail "workflow duplicates the manifest platform selector"
@@ -262,3 +276,116 @@ EOF
 master="$(PRE_RELEASE_PACKAGES_FILE="${tmpdir}/MasterPackages" PRE_RELEASE_BASE='3.0.0~pre2254' GITHUB_REF_NAME=develop run_resolver)"
 grep -Fxq 'sdk_apt_channel=pre-release' <<< "${master}" || fail 'Master did not select pre-release'
 grep -Fxq 'base_sdk_version=3.0.0~pre2254' <<< "${master}" || fail 'Master version was not pinned'
+
+# --- Manifest mode: elxr_version (plus an optional official pin) selects the
+# platform through the shared resolver. FAKE_RESOLVER stands in for it offline.
+FAKE_RESOLVER="${ROOT_DIR}/tests/sdk/fake-resolve-sysroot.py"
+
+write_manifest() {
+  local destination="$1" firmware="$2" pin="${3:-}"
+  python3 - "${ROOT_DIR}/deps/manifest.json" "${destination}" "${firmware}" "${pin}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+manifest = json.loads(Path(sys.argv[1]).read_text())
+firmware, pin = sys.argv[3], sys.argv[4]
+manifest["elxr_version"] = firmware
+manifest["platform-version"] = firmware.split("_", 1)[0]
+sdk = dict(manifest.get("sdk") or {})
+sdk.pop("sysroot-version", None)
+if pin:
+    sdk["sysroot-version"] = pin
+if sdk:
+    manifest["sdk"] = sdk
+else:
+    manifest.pop("sdk", None)
+Path(sys.argv[2]).write_text(json.dumps(manifest))
+PY
+}
+
+run_manifest() {
+  env -u STABLE_BASE_SDK_VERSION -u PRE_RELEASE_BASE \
+    SDK_SYSROOT_RESOLVER="${FAKE_RESOLVER}" GITHUB_REF_TYPE="${GITHUB_REF_TYPE:-branch}" \
+    GITHUB_REF_NAME="${GITHUB_REF_NAME:-3.1.0-prep}" "$@" "${RESOLVER}"
+}
+
+assert_manifest_selection() {
+  local manifest="$1" label="$2" output channel version firmware
+  output="$(SDK_DEPS_MANIFEST="${manifest}" run_manifest)" || fail "${label}: manifest resolution failed"
+  read -r channel version firmware < <(python3 "${FAKE_RESOLVER}" --manifest "${manifest}" --receipt /dev/null --expect)
+  grep -Fxq "sdk_apt_channel=${channel}" <<< "${output}" || fail "${label}: channel was not ${channel}"
+  grep -Fxq "base_sdk_version=${version}" <<< "${output}" || fail "${label}: version was not ${version}"
+  grep -Fxq "elxr_version=${firmware}" <<< "${output}" || fail "${label}: elxr_version was not reported"
+  grep -Fxq 'requested_pre_release_base=' <<< "${output}" || fail "${label}: manifest mode reported an override"
+}
+
+# The committed manifest, whatever build it currently selects.
+assert_manifest_selection "${ROOT_DIR}/deps/manifest.json" "committed manifest"
+
+write_manifest "${tmpdir}/daily.json" 3.1.0_develop_B4242
+assert_manifest_selection "${tmpdir}/daily.json" "daily build"
+write_manifest "${tmpdir}/pre-release.json" 3.1.0_master_B4242
+assert_manifest_selection "${tmpdir}/pre-release.json" "pre-release build"
+write_manifest "${tmpdir}/official.json" 3.0.1_master_B2796 3.0.1
+assert_manifest_selection "${tmpdir}/official.json" "official release"
+grep -Fxq 'sdk_apt_channel=release' <<< "$(SDK_DEPS_MANIFEST="${tmpdir}/official.json" run_manifest)" || \
+  fail "official pin did not select the release channel"
+
+# Tags follow the manifest; an override on a tag is refused.
+tag_manifest="$(SDK_DEPS_MANIFEST="${tmpdir}/daily.json" GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v3.1.0_weekly_B4242 run_manifest)"
+grep -Fxq 'elxr_version=3.1.0_develop_B4242' <<< "${tag_manifest}" || fail "tag did not use the manifest selection"
+if SDK_DEPS_MANIFEST="${tmpdir}/daily.json" GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v3.1.0_weekly_B4242 \
+    run_manifest env PRE_RELEASE_BASE=3.1.0~git000000000000.0000000-4243 >"${tmpdir}/out" 2>"${tmpdir}/err"; then
+  fail "a platform override was accepted for a tag"
+fi
+grep -Fq 'is not allowed for tag' "${tmpdir}/err" || fail "tag override error was unclear"
+
+# A selection the resolver refuses stops the build.
+python3 - "${tmpdir}/daily.json" "${tmpdir}/bad.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+manifest = json.loads(Path(sys.argv[1]).read_text())
+manifest["platform-version"] = "3.0.1"
+Path(sys.argv[2]).write_text(json.dumps(manifest))
+PY
+if SDK_DEPS_MANIFEST="${tmpdir}/bad.json" run_manifest >"${tmpdir}/out" 2>"${tmpdir}/err"; then
+  fail "a manifest the resolver refuses was accepted"
+fi
+grep -Fq 'shared sysroot resolver refused' "${tmpdir}/err" || fail "resolver refusal was unclear"
+
+# Without SDK_SYSROOT_RESOLVER the pinned shared resolver is downloaded and
+# must match the SHA256 in deps/shared-tooling.json.
+cp "${FAKE_RESOLVER}" "${tmpdir}/served-resolver.py"
+if command -v sha256sum >/dev/null 2>&1; then
+  served_digest="$(sha256sum "${tmpdir}/served-resolver.py" | awk '{print $1}')"
+else
+  served_digest="$(shasum -a 256 "${tmpdir}/served-resolver.py" | awk '{print $1}')"
+fi
+cat > "${tmpdir}/resolver-curl" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+url="\${!#}"
+[[ "\${url}" == https://raw.githubusercontent.com/sima-neat/.github/0123456789abcdef0123456789abcdef01234567/scripts/resolve_sysroot.py ]] || { echo "unexpected URL: \${url}" >&2; exit 1; }
+cat "${tmpdir}/served-resolver.py"
+EOF
+chmod 755 "${tmpdir}/resolver-curl"
+write_tooling() {
+  printf '{"repository": "sima-neat/.github", "commit": "0123456789abcdef0123456789abcdef01234567", "resolve_sysroot_sha256": "%s"}\n' "$1" > "${tmpdir}/shared-tooling.json"
+}
+run_pinned() {
+  env -u STABLE_BASE_SDK_VERSION -u PRE_RELEASE_BASE -u SDK_SYSROOT_RESOLVER \
+    SDK_DEPS_MANIFEST="${tmpdir}/daily.json" SDK_SHARED_TOOLING="${tmpdir}/shared-tooling.json" \
+    CURL_COMMAND="${tmpdir}/resolver-curl" GITHUB_REF_TYPE=branch GITHUB_REF_NAME=3.1.0-prep "${RESOLVER}"
+}
+write_tooling "${served_digest}"
+grep -Fxq 'elxr_version=3.1.0_develop_B4242' <<< "$(run_pinned)" || fail "pinned shared resolver was not used"
+write_tooling "$(printf '0%.0s' {1..64})"
+if run_pinned >"${tmpdir}/out" 2>"${tmpdir}/err"; then
+  fail "a shared resolver with the wrong SHA256 was used"
+fi
+grep -Fq 'differs from pinned' "${tmpdir}/err" || fail "shared resolver digest error was unclear"
+
+echo "manifest platform selection tests passed"

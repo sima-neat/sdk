@@ -170,6 +170,33 @@ packages respectively. CI resolves that selection once for both architectures.
 Floating selectors are rejected on
 `main`, `release-*`, and tags; use an exact revision for those refs.
 
+## Select the platform
+
+`elxr_version` in `deps/manifest.json` is the only place that selects the eLxr
+platform build, for example `3.1.0_develop_B3120`. For an official release,
+`sdk.sysroot-version` adds the release pin, for example
+`3.0.1_master_B2796` with `"sdk": {"sysroot-version": "3.0.1"}`. Nothing else in
+the repository names the build.
+
+`build.sh` and the Docker workflow pass the manifest to the shared
+`sima-neat/.github` resolver, which works out the apt channel and the exact
+platform package version:
+
+| `elxr_version` | Official pin | Channel | Platform version |
+|---|---|---|---|
+| `X.Y.Z_develop_BN` | none | `daily` | `X.Y.Z~gitTIMESTAMP.COMMIT-N` |
+| `X.Y.Z_master_BN` | none | `pre-release` | `X.Y.Z~preN` |
+| `X.Y.Z_master_BN` | `X.Y.Z` | `release` | `X.Y.Z`, checked in `https://repo.sima.ai/elxr/deb/release` |
+
+The resolver is downloaded at the commit pinned in `deps/shared-tooling.json`
+and must match the SHA256 recorded there. To move the SDK to a new build, change
+`elxr_version` (and the official pin, if any) and nothing else.
+
+For experiments, set both `SDK_APT_CHANNEL` and `BASE_SDK_VERSION`, or use the
+workflow's `pre_release_base` input. Tag builds refuse `pre_release_base`, so a
+tagged SDK always matches its manifest. Setting only `SDK_APT_CHANNEL` is
+accepted only when it matches the manifest's channel.
+
 ## Add packages or change the platform revision
 
 For the 3.0 SDK, rebuild the image to change the platform revision or add target
@@ -194,8 +221,10 @@ NEAT_INSIGHT_BRANCH=main NEAT_INSIGHT_VERSION=latest ./build.sh sdk 3.0.0
 
 ## Explicit daily builds
 
-For local daily builds, set `SDK_APT_CHANNEL=daily`. With the default platform
-base `3.0.0`, the helper resolves the newest mirrored Palette `~git` revision.
+For a local build of the newest mirrored daily revision instead of the
+manifest's build, set `SDK_APT_CHANNEL=daily` and `BASE_SDK_VERSION` to a
+platform base such as `3.1.0`; the helper resolves the newest mirrored Palette
+`~git` revision for that base.
 Dockerfile-only daily builds perform the same resolution. Local resolution
 requires `curl`, `gzip`, Python 3, and `dpkg`. Daily builds omit bundled Neat Core;
 official builds attempt to bundle the compatible Core selected by the manifest.
