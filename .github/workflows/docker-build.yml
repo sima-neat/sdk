@@ -82,6 +82,7 @@ jobs:
           tests/sdk/test-sysroot-package-version-validator.sh
           python3 tests/sdk/test-sysroot-progress.py
           python3 tests/sdk/test-daily-update-revisions.py
+          python3 tests/sdk/test-offline-bundle-inputs.py
           /usr/bin/python3 tests/sdk/test-daily-sysroot.py
 
   build:
