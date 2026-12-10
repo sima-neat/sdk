@@ -44,6 +44,7 @@ RUN printf 'Package: *\nPin: origin mirror.elxr.dev\nPin-Priority: 900\n' \
         python3-rucksack \
         python3-stevedore \
         python3-yaml \
+        python3-cryptography \
         python3-rich \
         python3-apt \
 # Rootfs bootstrap: mmdebstrap runs arm64 maintainer scripts under

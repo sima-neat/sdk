@@ -132,6 +132,91 @@ with tempfile.TemporaryDirectory() as t:
 
 # cmd_verify --manifest error paths need a bundle; covered in the container run.
 
+# pib verify --ik/--rotpk/--fitk helpers
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+def aic(plain, key, iv=bytes(range(1, 9))):
+    """Encrypt plain as aictool's APP region (the layout boot0_rotpk reads)."""
+    base = int.from_bytes(bytes(x ^ y for x, y in zip(iv + bytes(4), c.AIC_APP_NONCE)), "big")
+    out = b""
+    for n in range(len(plain) // 64):
+        out += iv + bytes(72) if n == 9 else AESGCM(key).encrypt((base ^ n * 64).to_bytes(12, "big"), plain[n * 64:(n + 1) * 64], None)
+    return out
+K, H = bytes(range(16)), bytes(range(32))
+plain = bytearray(64 * 12); plain[700:740] = c.ROTPK_SLOT + H
+be = aic(plain, K)
+assert c.boot0_rotpk(be, K) == (12, H.hex())
+assert "line 0 does not open" in dies(c.boot0_rotpk, be, bytes(16))
+assert "line 3 does not open" in dies(c.boot0_rotpk, be[:250] + bytes([be[250] ^ 1]) + be[251:], K)
+for b in (b"", be[:80 * 10], be[:-1]):  # empty, IV line only, a cut line
+    assert "not whole 80-byte aictool lines" in dies(c.boot0_rotpk, b, K)
+assert "holds 0 ROTPK slots" in dies(c.boot0_rotpk, aic(bytes(64 * 12), K), K)
+plain[100:108] = c.ROTPK_SLOT
+assert "holds 2 ROTPK slots" in dies(c.boot0_rotpk, aic(plain, K), K)
+with tempfile.TemporaryDirectory() as t:
+    t = Path(t)
+    for name, text in (("ok", "0F" * 16 + "\n"), ("short", "0f" * 15), ("long", "0f" * 17), ("nothex", "zz" * 16), ("empty", "")):
+        (t / name).write_text(text)
+    assert c.read_ik(t / "ok") == bytes([15] * 16)
+    for name in ("short", "long", "nothex", "empty"):
+        assert "must hold one 128-bit key" in dies(c.read_ik, t / name), name
+    assert "cannot read it" in dies(c.read_ik, t / "absent")
+    subprocess.run(["openssl", "ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", t / "rot.pem"], check=True)
+    subprocess.run(["openssl", "pkey", "-in", t / "rot.pem", "-pubout", "-out", t / "pub.pem"], check=True)
+    der = subprocess.run(["openssl", "pkey", "-in", t / "rot.pem", "-pubout", "-outform", "DER"], capture_output=True, check=True).stdout
+    want = hashlib.sha256(der).hexdigest()
+    assert c.rot_anchor(str(t / "rot.pem")) == c.rot_anchor(str(t / "pub.pem")) == c.rot_anchor(want.upper()) == want
+    for bad in (want[:-1], str(t / "ok"), str(t / "absent")):
+        assert "neither a ROTPK" in dies(c.rot_anchor, bad), bad
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", t / "f.key",
+                    "-out", t / "f.crt", "-subj", "/CN=f", "-days", "1"], check=True, capture_output=True)
+    mod = subprocess.run(["openssl", "rsa", "-in", t / "f.key", "-noout", "-modulus"], capture_output=True, text=True).stdout
+    assert c.fit_modulus(str(t / "f.crt")) == bytes.fromhex(mod.split("=")[1])
+    for bad in ("rot.pem", "ok", "absent"):  # an EC key, not a certificate, no file
+        assert "not a readable RSA certificate" in dies(c.fit_modulus, str(t / bad)), bad
+    # key flags alone check only those keys: an unsigned bundle passes --ik, fails with --ca
+    (t / "b").mkdir()
+    for n, data in (("sw-description", b"x"), ("sw-description.sig", b"junk"), ("boot0.be", be)):
+        (t / "b" / n).write_bytes(data)
+    with open(t / "u.swu", "wb") as f:
+        subprocess.run(["cpio", "-o", "-H", "newc", "--quiet"], input=b"sw-description\nsw-description.sig\nboot0.be\n",
+                       stdout=f, cwd=t / "b", check=True)
+    (t / "ik").write_text(K.hex())
+    (t / "wrong").write_text(bytes(16).hex())
+    def keys_only(**k):
+        c.cmd_verify(argparse.Namespace(**{"swu": str(t / "u.swu"), "ca": None, "manifest": None,
+                                           "ik": None, "rotpk": None, "fitk": None, **k}))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        keys_only(ik=str(t / "ik"))
+    assert "pib: IK: boot0.be opens" in out.getvalue() and "OK (signature and artifacts not checked)" in out.getvalue()
+    assert "pib: ROT:" not in out.getvalue() and "cannot validate" not in out.getvalue(), out.getvalue()
+    assert "line 0 does not open" in dies(keys_only, ik=str(t / "wrong"))
+    assert "does not verify against" in dies(keys_only, ik=str(t / "ik"), ca=str(t / "f.crt"))
+    assert "boot.vfat.gz is not plain gzip" in dies(keys_only, rotpk=want)
+    # no flags: keys/ in boot order, a missing key reported and skipped
+    (t / "ws/keys").mkdir(parents=True)
+    cwd = os.getcwd(); os.chdir(t / "ws")
+    try:
+        def plain():
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                c.cmd_verify(argparse.Namespace(swu=str(t / "u.swu"), ca=None, manifest=None))
+            return out.getvalue().splitlines()
+        assert plain() == ["pib: IK: cannot validate, keys/troot-image.key is missing",
+                           "pib: ROT: cannot validate, keys/rot-key.pem is missing",
+                           "pib: FIT: cannot validate, keys/fit-signing.crt is missing",
+                           "pib: OTA: cannot validate, keys/ca.crt is missing",
+                           f"pib: {t / 'u.swu'} OK (signature and artifacts not checked)"]
+        shutil.copy(t / "ik", "keys/troot-image.key")
+        got = plain()
+        assert got[0].startswith("pib: IK: boot0.be opens with keys/troot-image.key: 12 lines") and len(got) == 5, got
+        shutil.copy(t / "wrong", "keys/troot-image.key")
+        assert "line 0 does not open" in dies(plain)
+        shutil.copy(t / "ik", "keys/troot-image.key"); shutil.copy(t / "f.crt", "keys/ca.crt")
+        assert "does not verify against keys/ca.crt" in dies(plain)  # a key present is checked
+    finally:
+        os.chdir(cwd)
+
 # chown(): a file already owned by PIB_UID/GID is left alone, so its setuid bit survives
 with tempfile.TemporaryDirectory() as d:
     f = Path(d) / "helper"; f.write_text("x"); f.chmod(0o4755)
