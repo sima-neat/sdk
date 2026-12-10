@@ -1148,25 +1148,33 @@ def cmd_verify(a):
         if len(found) != 1:
             die(f"name the signed .swu to verify (out/ holds {len(found)})")
         a.swu = str(found[0])
-    if not a.ca:
+    if not any(getattr(a, k, None) for k in ("ik", "rotpk", "fitk", "ca", "manifest")):
+        # no flags: every key from keys/, in boot order
+        a.ik, a.rotpk, a.fitk = "keys/troot-image.key", "keys/rot-key.pem", "keys/fit-signing.crt"
         a.ca = (cfg.get("signing") or {}).get("ca") or "keys/ca.crt"
-    if not a.manifest:
-        manifest = Path(a.swu).with_suffix(".manifest.json")
-        if manifest.is_file():
-            a.manifest = str(manifest)
+        a.defaults = True
+    manifest = Path(a.swu).with_suffix(".manifest.json")
+    if a.ca and not a.manifest and manifest.is_file():
+        a.manifest = str(manifest)
     with tempfile.TemporaryDirectory() as t:
         d = Path(t)
         names = read_swu(a.swu, d)
+        check_keys(a, d)
+        ca = key_arg(a, "ca", "OTA")
+        if not ca and (getattr(a, "defaults", False) or not a.manifest):
+            print(f"pib: {a.swu} OK (signature and artifacts not checked)")
+            return
+        ca = ca or (cfg.get("signing") or {}).get("ca") or "keys/ca.crt"  # --manifest alone
         if names[1:2] != ["sw-description.sig"]:
             die("sw-description.sig must be the second member")
         r = subprocess.run(
             ["openssl", "cms", "-verify", "-binary", "-inform", "DER",
              "-in", d / "sw-description.sig", "-content", d / "sw-description",
-             "-CAfile", a.ca, "-no-CApath", "-no-CAstore", "-purpose", "any",
+             "-CAfile", ca, "-no-CApath", "-no-CAstore", "-purpose", "any",
              "-out", os.devnull],
             capture_output=True, text=True)
         if r.returncode:
-            die(f"signature does not verify against {a.ca}: "
+            die(f"signature does not verify against {ca}: "
                 f"{r.stderr.strip()}")
         text = (d / "sw-description").read_text()
         plain = strip_comments(text)
@@ -1196,7 +1204,119 @@ def cmd_verify(a):
                 die(f"the manifest describes version {mver}, the bundle is {ver[1]}")
             if not (d / "boot0.be").is_file() or sha256(d / "boot0.be") != want:
                 die("boot0.be does not match the manifest")
+        print(f"pib: OTA: sw-description is signed under {ca}")
     print(f"pib: {a.swu} OK ({len(arts)} artifacts verified)")
+
+
+def key_arg(a, k, name):
+    """The key file given for k; with no flags, a key missing from keys/ is reported, not checked."""
+    path = getattr(a, k, None)
+    if path and getattr(a, "defaults", False) and not Path(path).is_file():
+        print(f"pib: {name}: cannot validate, {path} is missing")
+        return None
+    return path
+
+
+def check_keys(a, d):
+    """IK, ROT and FIT, in boot order: the extracted bundle in d carries these keys."""
+    slot = boot = None
+    if ik := key_arg(a, "ik", "IK"):
+        if not (d / "boot0.be").is_file():
+            die("the bundle has no boot0.be")
+        lines, slot = boot0_rotpk((d / "boot0.be").read_bytes(), read_ik(ik))
+        print(f"pib: IK: boot0.be opens with {ik}: {lines} lines, every tag verified")
+    if rotpk := key_arg(a, "rotpk", "ROT"):
+        anchor, boot = rot_anchor(rotpk), boot_files(d)
+        if slot and slot != anchor:
+            die(f"boot0.be's ROTPK slot holds {slot}, not the ROTPK of {rotpk}")
+        check_fip_chain(boot["fip.bin"], anchor)
+        print(f"pib: ROT: fip.bin is signed with the ROT key of ROTPK {anchor}")
+    if fitk := key_arg(a, "fitk", "FIT"):
+        boot = boot or boot_files(d)
+        mod = fit_modulus(fitk)
+        keys = required_keys(fip_entry(boot["fip.bin"], BL33_UUID) or b"")
+        if mod not in keys:
+            die(f"the U-Boot in fip.bin does not require the key of {fitk}, so it would refuse a kernel signed with it")
+        fit_check(boot["fitImage"], {mod: keys[mod]})
+        print(f"pib: FIT: fitImage is signed with {fitk}")
+
+
+def boot_files(d):
+    """fip.bin and fitImage from the bundle's boot partition, boot.vfat.gz extracted in d."""
+    img = d / "boot.vfat"
+    try:
+        with gzip.open(d / "boot.vfat.gz") as src, open(img, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    except (OSError, EOFError):
+        die("boot.vfat.gz is not plain gzip (an encrypted bundle?): check the bundle before pib sign --encrypt")
+    out = {}
+    for name in ("fip.bin", "fitImage"):
+        r = subprocess.run(["mcopy", "-i", img, f"::/{name}", d / name], capture_output=True, text=True)
+        if r.returncode:
+            die(f"boot.vfat holds no /{name}: {r.stderr.strip()}")
+        out[name] = (d / name).read_bytes()
+    return out
+
+
+def rot_anchor(arg):
+    """The ROTPK of --rotpk: 64 hex digits, or the sha256 of a ROT key's DER public key (private or public PEM)."""
+    if re.fullmatch(r"[0-9a-fA-F]{64}", arg):
+        return arg.lower()
+    for pub in ([], ["-pubin"]):
+        r = subprocess.run(["openssl", "pkey", "-in", arg, "-passin", "pass:", *pub, "-pubout", "-outform", "DER"],
+                           capture_output=True)
+        if not r.returncode and r.stdout:
+            return hashlib.sha256(r.stdout).hexdigest()
+    die(f"--rotpk {arg} is neither a ROTPK (64 hex digits) nor a readable ROT key")
+
+
+def fit_modulus(crt):
+    """The RSA modulus of the FIT signing certificate, as U-Boot's rsa,modulus holds it."""
+    r = subprocess.run(["openssl", "x509", "-in", crt, "-noout", "-modulus"], capture_output=True, text=True)
+    m = re.fullmatch(r"Modulus=([0-9A-F]+)\n?", r.stdout)
+    if r.returncode or not m:
+        die(f"--fitk {crt} is not a readable RSA certificate")
+    return bytes.fromhex(m[1])
+
+
+def read_ik(path):
+    try:
+        text = Path(path).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        die(f"--ik {path}: cannot read it")
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", text):
+        die(f"--ik {path} must hold one 128-bit key as 32 hex digits")
+    return bytes.fromhex(text)
+
+
+AIC_LINE, AIC_TAG, AIC_IV_LINE = 64, 16, 9  # dss_semc_aic_hw.cfg CLL and MAClen, sw_app_0 IVapos
+# aictool's APP region: line n is AES-GCM under the image key, nonce (IVa || 0^4) ^ this ^ 64n
+AIC_APP_NONCE = bytes.fromhex("959218dd9e41d6f9d04cd883")
+ROTPK_SLOT = b"RTPK\x01\x01\x20\x00"  # magic, version 1.1, hash length 32, reserved
+
+
+def boot0_rotpk(be, key):
+    """(lines, ROTPK in its slot) of an aictool boot0.be, every line opened with the image key."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    step = AIC_LINE + AIC_TAG
+    if len(be) <= (AIC_IV_LINE + 1) * step or len(be) % step:
+        die(f"boot0.be is {len(be)} bytes, not whole {step}-byte aictool lines")
+    iv = be[AIC_IV_LINE * step:AIC_IV_LINE * step + 8]  # in clear
+    base = int.from_bytes(bytes(x ^ y for x, y in zip(iv + bytes(4), AIC_APP_NONCE)), "big")
+    gcm, plain = AESGCM(key), bytearray()
+    for n in range(len(be) // step):
+        if n == AIC_IV_LINE:
+            plain += bytes(AIC_LINE)
+            continue
+        try:
+            plain += gcm.decrypt((base ^ n * AIC_LINE).to_bytes(12, "big"), be[n * step:(n + 1) * step], None)
+        except InvalidTag:
+            die(f"boot0.be line {n} does not open with this image key: boot0 is encrypted with another one")
+    slots = [m.start() for m in re.finditer(re.escape(ROTPK_SLOT), plain)]
+    if len(slots) != 1:
+        die(f"boot0.be holds {len(slots)} ROTPK slots, not one")
+    return len(be) // step, plain[slots[0] + 8:slots[0] + 40].hex()
 
 
 # ---- kernel FIT signature (securepalette) -----------------------------------
@@ -2061,6 +2181,10 @@ def parser():
     s.add_argument("--ca", metavar="CRT", help="default: signing.ca from image.yaml")
     s.add_argument("--manifest", metavar="JSON",
                    help="also check boot0.be against the build manifest")
+    s.add_argument("--ik", metavar="KEY", help="check boot0.be is encrypted with this tRoot image key")
+    s.add_argument("--rotpk", metavar="KEY", help="check fip.bin (and with --ik boot0's ROTPK slot) "
+                   "against this ROT key, its public key or its ROTPK")
+    s.add_argument("--fitk", metavar="CRT", help="check U-Boot requires this FIT key and fitImage is signed with it")
     s.set_defaults(fn=cmd_verify)
 
     s = sub.add_parser("clean", help="detach loop devices and volume groups "
