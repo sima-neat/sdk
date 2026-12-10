@@ -1,0 +1,33 @@
+From 04b411834166271fb0e0561d672f0b737c39e66e Mon Sep 17 00:00:00 2001
+From: Nikunj Kela <nikunj.kela@sima.ai>
+Date: Wed, 18 Feb 2026 12:57:26 -0800
+Subject: [PATCH] HACK: do not put commit hash in version string
+
+version string is messing up the linux packages order
+as it lexically sort the packages by their names. This
+results in older kernel version taking precedence over
+newer ones. Let's skip putting the commit hash in the
+version string.
+
+Signed-off-by: Nikunj Kela <nikunj.kela@sima.ai>
+---
+ scripts/setlocalversion | 3 ---
+ 1 file changed, 3 deletions(-)
+
+diff --git a/scripts/setlocalversion b/scripts/setlocalversion
+index 28169d7e143..54fc91136ea 100755
+--- a/scripts/setlocalversion
++++ b/scripts/setlocalversion
+@@ -126,9 +126,6 @@ scm_version()
+ 		if [ -n "${count}" ]; then
+ 			printf "%s%05d" "-" "${count}"
+ 		fi
+-
+-		# Add -g and exactly 12 hex chars.
+-		printf '%s%.12s' -g "$head"
+ 	fi
+ 
+ 	if ${no_dirty}; then
+-- 
+2.34.1
+

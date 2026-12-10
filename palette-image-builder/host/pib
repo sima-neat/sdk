@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Portable Docker launcher; image-building commands live inside the container."""
+import argparse
 import os
 from pathlib import Path
 import re
@@ -9,7 +10,8 @@ import sys
 
 DEFAULT_IMAGE = "ghcr.io/sima-neat/palette-image-builder:latest"
 VOLUME_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')  # what docker accepts as a volume name
-FIT_KEY = ('fit-signing.key', 'fit-signing.crt')  # in keys/: the only keys pib package sees
+FIT_KEY = ('fit-signing.key', 'fit-signing.crt')  # in keys/
+ROT_KEY = 'rot-key.pem'  # in keys/: signs ATF's fip.bin, mounted only when pib package builds ATF
 # PIB_KERNEL_URL and _REF as pib package accepts them (pib/pib/sbp.py HTTPS_URL, REF).
 HTTPS_URL = re.compile(r'https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._~%+/-]+')
 KERNEL_REF = re.compile(r'[A-Za-z0-9._/][A-Za-z0-9._/-]*')
@@ -24,12 +26,20 @@ def host_directory(env, variable, cwd):
     return path.resolve()
 
 
-def package_arguments(env, cwd):
+def builds_atf(arguments):
+    """pib package's -p names ATF."""
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument('-p', '--packages', default='')
+    picked = p.parse_known_args(arguments[1:])[0].packages.split(',')
+    return any(n.strip().startswith('atf') for n in picked)
+
+
+def package_arguments(env, cwd, arguments):
     """pib package runs unprivileged, and builds code fetched from the network (the kernel, smifb,
-    lttng-modules) as root in its container. So it sees the workspace read-only except custom-debs/,
-    and of keys/ only the kernel FIT key pair; of the sbp checkout (PIB_PKGBUILD_SRC) only sbp and
-    its package configs, never the checkout's own keys; the user's kernel repository (PIB_KERNEL_SRC)
-    read-only. Its work tree, local repo and ccache live on a volume."""
+    lttng-modules, U-Boot, ATF) as root in its container. So it sees the workspace read-only except
+    custom-debs/, and of keys/ only the kernel FIT key pair, plus ROT_KEY when it builds ATF; of
+    the sbp checkout (PIB_PKGBUILD_SRC) only sbp and its package configs, never the checkout's own
+    keys; the user's kernel repository (PIB_KERNEL_SRC) read-only. Its work tree, local repo and ccache live on a volume."""
     uid = os.getuid() if hasattr(os, 'getuid') else 1000
     volume = env.get('PIB_PACKAGE_VOLUME') or f'pib-package-{uid}'
     if not VOLUME_NAME.fullmatch(volume):
@@ -42,17 +52,19 @@ def package_arguments(env, cwd):
         (ws / 'custom-debs').mkdir(exist_ok=True)
     if (ws / 'custom-debs').is_dir():
         args += ['-v', f'{ws / "custom-debs"}:/workspace/custom-debs']
-    if (ws / 'keys').is_dir():  # a tmpfs hides the customer keys; the FIT pair is mounted on it
+    if (ws / 'keys').is_dir():  # a tmpfs hides the customer keys; the build's keys are mounted on it
         args += ['--mount', 'type=tmpfs,destination=/workspace/keys']
-        if all((ws / 'keys' / name).is_file() for name in FIT_KEY):
-            for name in FIT_KEY:
-                args += ['-v', f'{(ws / "keys" / name).resolve()}:/workspace/keys/{name}:ro']
+        names = list(FIT_KEY) if all((ws / 'keys' / name).is_file() for name in FIT_KEY) else []
+        if builds_atf(arguments) and (ws / 'keys' / ROT_KEY).is_file():
+            names.append(ROT_KEY)
+        for name in names:
+            args += ['-v', f'{(ws / "keys" / name).resolve()}:/workspace/keys/{name}:ro']
     if env.get('PIB_PKGBUILD_SRC'):
         src = host_directory(env, 'PIB_PKGBUILD_SRC', cwd)
         for part in ('pkgbuild', 'configs/packages'):
             if not (src / part).is_dir():
                 raise ValueError(f'PIB_PKGBUILD_SRC: {src} has no {part}/; it must be a checkout with '
-                                 'pkgbuild/ and configs/packages/ (swsoc-simaai-elxr-doc or swsoc-elxr)')
+                                 'pkgbuild/ and configs/packages/ (such as swsoc-elxr)')
             args += ['-v', f'{src / part}:/src/{part}:ro']
         args += ['-e', 'PIB_PKGBUILD_SRC=/src']
     if env.get('PIB_GIT_MIRRORS'):
@@ -152,7 +164,8 @@ def docker_arguments(arguments, environment=None, directory=None, interactive=No
     if hasattr(os, 'getuid'):
         args += ['-e', f'PIB_UID={os.getuid()}', '-e', f'PIB_GID={os.getgid()}']
     signing = verb == 'sign' or (verb == 'build' and '--sign' in arguments)
-    variables = ['PIB_CREDENTIALS'] if verb == 'build' else []
+    variables = ['PIB_CREDENTIALS', 'PIB_AIC_LICENSE', 'PIB_AICTOOL', 'PIB_AIC_HW_CFG', 'PIB_AIC_SW_CFG',
+                 'PIB_AIC_APP_CFG'] if verb == 'build' else []
     if signing:
         variables += ['SWU_SIGNING_KEY', 'SWU_SIGNING_CERT']
     for variable in variables:
@@ -182,7 +195,7 @@ def docker_arguments(arguments, environment=None, directory=None, interactive=No
             raise ValueError('PIB_CONFIGS must be a directory')
         args += ['-v', f'{configs.parent}:/pib-src:ro', '-e', f'PIB_CONFIGS=/pib-src/{configs.name}']
     if verb == 'package':
-        args += package_arguments(env, cwd)
+        args += package_arguments(env, cwd, arguments)
     return [*args, image, *command]
 
 

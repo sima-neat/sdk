@@ -1,5 +1,6 @@
 """pib: SiMa.ai Palette Image Builder. Runs inside the PIB container."""
 import argparse
+import binascii
 import contextlib
 import hashlib
 import gzip
@@ -11,10 +12,12 @@ import secrets
 import shlex
 import shutil
 import signal
+import string
 import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 import yaml
@@ -65,6 +68,7 @@ debs:
 GITIGNORE = """\
 # written by pib init: secrets and build output stay out of git
 keys/*.key
+keys/rot-key.pem
 keys/*.secret.asc
 keys/.pib-renew-*/
 out/
@@ -72,14 +76,17 @@ build/
 """
 
 
-UPDATE_WRAPPER = """\
-#!/bin/sh
-# Install a .swu, trusting only this image's own certificate (see /etc/swupdate.cfg).
-[ $# -ge 1 ] || { echo "usage: simaai-update <bundle> [swupdate options]" >&2; exit 2; }
-bundle=$1
-shift
-exec swupdate -f /etc/swupdate.cfg -i "$bundle" "$@"
-"""
+def update_gitignore(ws):
+    """Write GITIGNORE, or add the lines a workspace from an older pib lacks (its own lines stay)."""
+    f = ws / ".gitignore"
+    if not f.exists():
+        f.write_text(GITIGNORE)
+    else:
+        text = f.read_text()
+        missing = [ln for ln in GITIGNORE.splitlines()[1:] if ln not in text.splitlines()]
+        if missing:
+            f.write_text(text + ("" if text.endswith("\n") or not text else "\n") + "\n".join(missing) + "\n")
+    chown(f)
 
 
 def die(msg):
@@ -284,6 +291,83 @@ def cmd_keys_fit(a):
           "and .crt, for pib package")
 
 
+TROOT_KEYS = ("troot-encryption.key", "troot-image.key")  # PKf (eFuse) and IK (in the BBR)
+
+
+def cmd_keys_troot(a):
+    out = Path(a.out)
+    if any((out / n).exists() for n in TROOT_KEYS):
+        die(f"{out}/troot-*.key exists; refusing to overwrite keys a board may be fused with")
+    out.mkdir(parents=True, exist_ok=True)
+    for n in TROOT_KEYS:
+        with os.fdopen(os.open(out / n, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as h:
+            h.write(secrets.token_hex(16) + "\n")
+    chown(out)
+    if out.resolve() == Path("keys").resolve():  # GITIGNORE covers a workspace's keys/ only
+        update_gitignore(Path.cwd())
+    print(f"pib: tRoot keys written to {out}/{TROOT_KEYS[0]} (the eFuse key) and {TROOT_KEYS[1]}; "
+          "keep both for the life of the product")
+
+
+def read_troot_key(f):
+    """A 128-bit AES key file: 32 hex digits."""
+    try:
+        if not f.is_file():
+            die(f"{f} not found (pib keys troot creates it)")
+        raw = f.read_bytes()
+    except OSError as e:
+        die(f"cannot read {f}: {e.strerror}")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        die(f"{f} starts with a byte-order mark: save it as plain ASCII")
+    text = raw.strip().decode("latin-1")  # ASCII whitespace only
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", text):
+        die(f"{f} must hold one 128-bit key as 32 hex digits")
+    k = bytes.fromhex(text)
+    # a random key is none of these but with odds below 2^-50
+    if len(set(k)) < 4 or any(k == k[:p] * (16 // p) for p in (4, 8)) \
+            or len({(b - a) % 256 for a, b in zip(k, k[1:])}) == 1 or all(chr(b) in string.hexdigits for b in k):
+        die(f"{f} is a guessable key (a repeated or counting pattern, or text): create your own with pib keys troot")
+    if hashlib.sha256(k).hexdigest() in SIMA_TROOT_KEYS:
+        die(f"{f} is a SiMa.ai tRoot key published in dvboot: create your own with pib keys troot")
+    return text
+
+
+# sha256 of every PKf and IK in dvboot's git history (all branches)
+SIMA_TROOT_KEYS = {"3e70c9709c7d23418840a144df7a2351fd5867093311ea3dc6f380b88609e0cd",
+                   "4d30c16f88b286f7a2233e7488114f70776c79a85f9d629d8d0ce4ddc152e0a1",
+                   "5ac6a5945f16500911219129984ba8b387a06f24fe383ce4e81a73294065461b",
+                   "9b8c8a046a0ce08075fe784023c17c3086d7125f4799984777dfd64fa9cb72f1"}
+
+
+def rotpk(pem):
+    """ROTPK: sha256 of the ROT key's DER public key, as tRoot hands it to TF-A."""
+    # an empty passphrase: an encrypted key fails at once instead of prompting on /dev/tty
+    r = subprocess.run(["openssl", "pkey", "-in", str(pem), "-passin", "pass:", "-pubout", "-outform", "DER"],
+                       capture_output=True)
+    if r.returncode or not r.stdout:
+        die(f"{pem} is not a readable, unencrypted private key")
+    # the public key is stored beside the private one: -check proves they are a pair
+    if subprocess.run(["openssl", "pkey", "-in", str(pem), "-passin", "pass:", "-check", "-noout"],
+                      capture_output=True).returncode:
+        die(f"{pem}: its public key does not match its private key")
+    if r.stdout[2:20] != bytes.fromhex("301006072a8648ce3d020106052b81040022"):  # id-ecPublicKey, secp384r1
+        die(f"{pem} is not an ECDSA P-384 key, which the ROT key must be (pib keys rot creates one)")
+    return hashlib.sha256(r.stdout).hexdigest()
+
+
+def cmd_keys_rot(a):
+    key = Path(a.out) / "rot-key.pem"
+    if key.exists():
+        die(f"{key} exists; refusing to overwrite the ROT key")
+    key.parent.mkdir(parents=True, exist_ok=True)
+    run(["openssl", "ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", key])
+    key.chmod(0o600)
+    chown(key)
+    if key.parent.resolve() == Path("keys").resolve():
+        update_gitignore(Path.cwd())
+    print(f"pib: ROT key written to {key}; ROTPK {rotpk(key)} (record it for the board check)")
+
+
 def read_aes_key(path):
     """The hex AES key of a payload key file."""
     f = Path(path)
@@ -375,8 +459,7 @@ def cmd_init(a):
         flavor=a.flavor, target=a.target, release=release))
     if example:
         shutil.copytree(example_dir, ws, symlinks=True, dirs_exist_ok=True)
-    if not (ws / ".gitignore").exists():
-        (ws / ".gitignore").write_text(GITIGNORE)
+    update_gitignore(ws)
     chown(ws)
     print(f"pib: workspace ready in {ws}")
 
@@ -440,7 +523,7 @@ def check_deb_signature(debs, keyfile):
                 die(f"{deb.name} is not signed by the customer key {fpr}")
 
 
-ROOTS = (("troot-", "tRoot"), ("atf-", "ATF"))  # roots of trust: only SiMa.ai's repo supplies them
+ROOTS = (("troot-", "tRoot", ("sima",)), ("atf-", "ATF", ("sima", "customer")))  # roots of trust, their origins
 
 
 def boot_chain(target):
@@ -477,22 +560,21 @@ def check_debs(ws, cfg):
         if not keyfile:
             die("custom .debs must be signed: set debs.key in image.yaml")
         check_deb_signature(debs, ws / keyfile)
-    found = []
+    found, t = [], cfg["target"]
     for deb, f in check_unique_debs(debs):
         arch, pkg = f.get("Architecture", ""), f.get("Package", "")
         if arch not in ("arm64", "all"):
             die(f"{deb.name} is for {arch}, not arm64")
-        for pre, what in ROOTS:
-            if pkg.startswith(pre):
-                die(f"{pkg}: {what} comes from SiMa.ai's repo and cannot be replaced")
-        if pkg == f"u-boot-{cfg['target']}":
-            die(f"{pkg}: the board runs the U-Boot inside fip.bin from SiMa.ai's ATF package, "
-                "so a custom U-Boot would be refused at the end of the build")
+        if pkg.startswith("troot-") and pkg != f"troot-{t}-pib":
+            die(f"{pkg}: tRoot comes from SiMa.ai's repo and cannot be replaced")
         found.append((pkg, f.get("Version", "")))
     for label, pat in boot_chain(cfg["target"]):
         same = [p for p, _ in found if re.match(pat, p)]
         if len(same) > 1:
             die(f"custom-debs/ holds more than one {label} package: {', '.join(same)}")
+    names = {p for p, _ in found}
+    if f"u-boot-{t}" in names and f"atf-{t}" not in names:
+        die(f"u-boot-{t} needs a custom atf-{t} built with it: the board runs the U-Boot inside fip.bin")
     return found
 
 
@@ -596,9 +678,6 @@ def write_effective(ws, cfg, version, trust, debs, aes_key, supplier):
         'globals :\n{\n\tpublic-key-file = "/etc/swupdate/swupdate.crt";\n'
         + ('\taes-key-file = "/etc/swupdate/aes.key";\n' if aes_key else "")
         + f'\tno-downgrading = "{version}";\n}};\n')
-    (tdir / "usr/bin").mkdir(parents=True)
-    (tdir / "usr/bin/simaai-update").write_text(UPDATE_WRAPPER)
-    (tdir / "usr/bin/simaai-update").chmod(0o755)
     if aes_key:
         (tdir / "etc/swupdate/aes.key").touch(mode=0o600)
         (tdir / "etc/swupdate/aes.key").write_text(Path(aes_key).read_text())
@@ -652,7 +731,7 @@ def write_effective(ws, cfg, version, trust, debs, aes_key, supplier):
 
     swu = cfg.get("swu") or {}
     (ws / "build/policy.json").write_text(json.dumps({
-        "base": base, "dev": version.endswith("-dev"), "target": cfg["target"], "vendor": vendor,
+        "base": base, "dev": version.endswith("+dev"), "target": cfg["target"], "vendor": vendor,
         "own_sources": bool(cfg.get("sima_source") or cfg.get("sources"))}))
     script = "update_modalix.sh"
     if swu.get("script"):
@@ -742,11 +821,16 @@ def cmd_build(a):
     if not supplier.strip() or len(supplier) > 256 or "${" in supplier or not supplier.isprintable():
         die("--supplier must be one non-blank line of up to 256 characters, without '${'")
     ws = Path.cwd()
+    update_gitignore(ws)
     cfg = load_config(ws)
     check_credentials()
     debs = check_debs(ws, cfg)
     check_repo(debs)
-    version = cfg["version"] + ("-dev" if a.dev else "")
+    if cfg["base"] == "securepalette" and not a.dev:
+        rekey_inputs(ws, cfg["target"])  # fail now, not at the end of a 25-minute build
+    # swupdate compares any non-numeric version as semver on x.y.z alone: -dev sorted below the
+    # release, +dev (build metadata) compares equal, so a dev bundle installs over its release
+    version = cfg["version"] + ("+dev" if a.dev else "")
     stem = f"elxr-{cfg['base']}-{cfg['target']}-{version}-"  # this image's out/ files
     slots = str(cfg.get("slots", "ab"))
     if slots not in ("a", "ab"):
@@ -764,6 +848,7 @@ def cmd_build(a):
         env["MIRROR_1"] = sima_release_line(cfg)
         log = ws / "configs/images/mmdebstrap.log"  # a pib _finish refusal ends up there
         log.unlink(missing_ok=True)
+        (ws / "build/rekey.json").unlink(missing_ok=True)  # only this build's re-key counts
         r = subprocess.run(["rs", "build", "--config",
                             str(config.relative_to(ws))], cwd=ws, env=env)
         if r.returncode:
@@ -816,7 +901,7 @@ def cmd_verify_debs(a):
 
 def built(out, stem, suffix=r"(-boot0?\.[^-]+|\.[^-]+)"):
     """Files in out/ named <stem><codename>-<arch><suffix> (a regex), so outputs
-    of other images or versions, -dev included, in the same out/ are left alone."""
+    of other images or versions, +dev included, in the same out/ are left alone."""
     pat = re.compile(rf"^{re.escape(stem)}[^-]+-[^-.]+{suffix}$")
     return sorted(p for p in out.iterdir() if pat.match(p.name) and p.is_file())
 
@@ -859,7 +944,7 @@ def release_boot0_md5(spec, cfg):
 
 def write_manifest(ws, out, cfg, version, stem, supplier):
     """<image>.manifest.json: every package with its origin, and the tRoot source. Dies,
-    writing nothing, when boot0.be is not the one in SiMa's release package."""
+    writing nothing, when boot0.be is not the one in SiMa's release package (unless re-keyed)."""
     boots, pkgs_f = built(out, stem, r"-boot0\.be"), ws / "build/packages.json"
     if not pkgs_f.is_file() or len(boots) != 1:
         die("the build left no package list or boot0.be to check")
@@ -868,13 +953,20 @@ def write_manifest(ws, out, cfg, version, stem, supplier):
     t = [p for p in pkgs if p["name"].startswith("troot-")]
     if len(t) > 1:
         die(f"the image holds more than one tRoot package: {', '.join(p['name'] for p in t)}")
-    name = t[0]["name"] if t else "troot-modalix"
-    want = release_boot0_md5(f"{name}={t[0]['version']}" if t else name, cfg)
-    got = hashlib.md5(boots[0].read_bytes()).hexdigest()
-    if got != want:
-        die(f"md5 check failed for boot0.be: bundle {got}, SiMa release {name} {want}")
-    src = {"source": "package", "package": " ".join(
-        [t[0]["name"], t[0]["version"], f"({t[0]['origin']})"]) if t else "unknown"}
+    if cfg.get("base") == "securepalette" and not version.endswith("+dev"):
+        f = ws / "build/rekey.json"  # rekey_troot's record of the boot0.be it made
+        rekeyed = json.loads(f.read_text()) if f.is_file() else {}
+        if rekeyed.get("boot0_sha256") != sha256(boots[0]):
+            die("boot0.be is not the one pib build re-keyed")
+        src = {"source": "re-keyed", "package": rekeyed["deb"], "package_sha256": rekeyed["deb_sha256"]}
+    else:
+        name = t[0]["name"] if t else "troot-modalix"
+        want = release_boot0_md5(f"{name}={t[0]['version']}" if t else name, cfg)
+        got = hashlib.md5(boots[0].read_bytes()).hexdigest()
+        if got != want:
+            die(f"md5 check failed for boot0.be: bundle {got}, SiMa release {name} {want}")
+        src = {"source": "package", "package": " ".join(
+            [t[0]["name"], t[0]["version"], f"({t[0]['origin']})"]) if t else "unknown"}
     stem = boots[0].name[:-len("-boot0.be")]
     (out / f"{stem}.manifest.json").write_text(json.dumps({
         "image": stem, "version": version, "release": cfg["release"],
@@ -933,7 +1025,8 @@ def ws_yaml():
 def cmd_sign(a):
     y = ws_yaml()  # out/ keeps earlier builds: default to the image.yaml version's bundle
     stem = f"elxr-{y.get('base', '*')}-{y.get('target', '*')}-{y['version']}-" if y.get("version") else ""
-    swu = Path(a.swu) if a.swu else one_in_out("name the .swu to sign", f"{stem}*.unsigned.swu", f"{stem}*.swu")
+    globs = [f"{stem}*.unsigned.swu", f"{stem}*.swu"] + ([f"{stem[:-1]}+dev-*.swu"] if stem else [])
+    swu = Path(a.swu) if a.swu else one_in_out("name the .swu to sign", *globs)
     if not swu.is_file():
         die(f"{swu} not found")
     with tempfile.TemporaryDirectory() as t:
@@ -960,12 +1053,12 @@ def cmd_sign(a):
                       "leaf is issued by your CA", file=sys.stderr)
         names = [n for n in read_swu(swu, d) if n != "sw-description.sig"]
         desc = (d / "sw-description").read_text()
-        if not a.dev and re.search(r'version\s*=\s*"[^"]*-dev"', desc):
+        if not a.dev and re.search(r'version\s*=\s*"[^"]*[-+]dev"', desc):
             die(f"{swu} was built with --dev: its image trusts a throwaway CA; "
                 "rebuild without --dev")
         if a.dev:
             desc = re.sub(r'(version\s*=\s*")([^"]*)(")',
-                          lambda m: m[1] + m[2].removesuffix("-dev") + "-dev" + m[3], desc, count=1)
+                          lambda m: m[1] + re.sub(r"[-+]dev$", "", m[2]) + "+dev" + m[3], desc, count=1)
         if a.encrypt:
             aes = a.aes_key or (ws_yaml().get("encryption") or {}).get("key")
             if not aes:
@@ -1055,31 +1148,39 @@ def cmd_verify(a):
         if len(found) != 1:
             die(f"name the signed .swu to verify (out/ holds {len(found)})")
         a.swu = str(found[0])
-    if not a.ca:
+    if not any(getattr(a, k, None) for k in ("ik", "rotpk", "fitk", "ca", "manifest")):
+        # no flags: every key from keys/, in boot order
+        a.ik, a.rotpk, a.fitk = "keys/troot-image.key", "keys/rot-key.pem", "keys/fit-signing.crt"
         a.ca = (cfg.get("signing") or {}).get("ca") or "keys/ca.crt"
-    if not a.manifest:
-        manifest = Path(a.swu).with_suffix(".manifest.json")
-        if manifest.is_file():
-            a.manifest = str(manifest)
+        a.defaults = True
+    manifest = Path(a.swu).with_suffix(".manifest.json")
+    if a.ca and not a.manifest and manifest.is_file():
+        a.manifest = str(manifest)
     with tempfile.TemporaryDirectory() as t:
         d = Path(t)
         names = read_swu(a.swu, d)
+        check_keys(a, d)
+        ca = key_arg(a, "ca", "OTA")
+        if not ca and (getattr(a, "defaults", False) or not a.manifest):
+            print(f"pib: {a.swu} OK (signature and artifacts not checked)")
+            return
+        ca = ca or (cfg.get("signing") or {}).get("ca") or "keys/ca.crt"  # --manifest alone
         if names[1:2] != ["sw-description.sig"]:
             die("sw-description.sig must be the second member")
         r = subprocess.run(
             ["openssl", "cms", "-verify", "-binary", "-inform", "DER",
              "-in", d / "sw-description.sig", "-content", d / "sw-description",
-             "-CAfile", a.ca, "-no-CApath", "-no-CAstore", "-purpose", "any",
+             "-CAfile", ca, "-no-CApath", "-no-CAstore", "-purpose", "any",
              "-out", os.devnull],
             capture_output=True, text=True)
         if r.returncode:
-            die(f"signature does not verify against {a.ca}: "
+            die(f"signature does not verify against {ca}: "
                 f"{r.stderr.strip()}")
         text = (d / "sw-description").read_text()
         plain = strip_comments(text)
         compat = re.search(r"hardware-compatibility\s*[:=]\s*\[([^\]]*)\]", plain)
         ver = re.search(r'version\s*=\s*"([^"]*)"', plain)
-        if not ver or not VERSION_RE.fullmatch(ver[1].removesuffix("-dev")):
+        if not ver or not VERSION_RE.fullmatch(re.sub(r"[-+]dev$", "", ver[1])):
             die(f"version {ver and ver[1]!r} is not numeric <release>.<build>")
         if not compat or not compat[1].strip():
             die("hardware-compatibility is missing or empty")
@@ -1103,7 +1204,119 @@ def cmd_verify(a):
                 die(f"the manifest describes version {mver}, the bundle is {ver[1]}")
             if not (d / "boot0.be").is_file() or sha256(d / "boot0.be") != want:
                 die("boot0.be does not match the manifest")
+        print(f"pib: OTA: sw-description is signed under {ca}")
     print(f"pib: {a.swu} OK ({len(arts)} artifacts verified)")
+
+
+def key_arg(a, k, name):
+    """The key file given for k; with no flags, a key missing from keys/ is reported, not checked."""
+    path = getattr(a, k, None)
+    if path and getattr(a, "defaults", False) and not Path(path).is_file():
+        print(f"pib: {name}: cannot validate, {path} is missing")
+        return None
+    return path
+
+
+def check_keys(a, d):
+    """IK, ROT and FIT, in boot order: the extracted bundle in d carries these keys."""
+    slot = boot = None
+    if ik := key_arg(a, "ik", "IK"):
+        if not (d / "boot0.be").is_file():
+            die("the bundle has no boot0.be")
+        lines, slot = boot0_rotpk((d / "boot0.be").read_bytes(), read_ik(ik))
+        print(f"pib: IK: boot0.be opens with {ik}: {lines} lines, every tag verified")
+    if rotpk := key_arg(a, "rotpk", "ROT"):
+        anchor, boot = rot_anchor(rotpk), boot_files(d)
+        if slot and slot != anchor:
+            die(f"boot0.be's ROTPK slot holds {slot}, not the ROTPK of {rotpk}")
+        check_fip_chain(boot["fip.bin"], anchor)
+        print(f"pib: ROT: fip.bin is signed with the ROT key of ROTPK {anchor}")
+    if fitk := key_arg(a, "fitk", "FIT"):
+        boot = boot or boot_files(d)
+        mod = fit_modulus(fitk)
+        keys = required_keys(fip_entry(boot["fip.bin"], BL33_UUID) or b"")
+        if mod not in keys:
+            die(f"the U-Boot in fip.bin does not require the key of {fitk}, so it would refuse a kernel signed with it")
+        fit_check(boot["fitImage"], {mod: keys[mod]})
+        print(f"pib: FIT: fitImage is signed with {fitk}")
+
+
+def boot_files(d):
+    """fip.bin and fitImage from the bundle's boot partition, boot.vfat.gz extracted in d."""
+    img = d / "boot.vfat"
+    try:
+        with gzip.open(d / "boot.vfat.gz") as src, open(img, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    except (OSError, EOFError):
+        die("boot.vfat.gz is not plain gzip (an encrypted bundle?): check the bundle before pib sign --encrypt")
+    out = {}
+    for name in ("fip.bin", "fitImage"):
+        r = subprocess.run(["mcopy", "-i", img, f"::/{name}", d / name], capture_output=True, text=True)
+        if r.returncode:
+            die(f"boot.vfat holds no /{name}: {r.stderr.strip()}")
+        out[name] = (d / name).read_bytes()
+    return out
+
+
+def rot_anchor(arg):
+    """The ROTPK of --rotpk: 64 hex digits, or the sha256 of a ROT key's DER public key (private or public PEM)."""
+    if re.fullmatch(r"[0-9a-fA-F]{64}", arg):
+        return arg.lower()
+    for pub in ([], ["-pubin"]):
+        r = subprocess.run(["openssl", "pkey", "-in", arg, "-passin", "pass:", *pub, "-pubout", "-outform", "DER"],
+                           capture_output=True)
+        if not r.returncode and r.stdout:
+            return hashlib.sha256(r.stdout).hexdigest()
+    die(f"--rotpk {arg} is neither a ROTPK (64 hex digits) nor a readable ROT key")
+
+
+def fit_modulus(crt):
+    """The RSA modulus of the FIT signing certificate, as U-Boot's rsa,modulus holds it."""
+    r = subprocess.run(["openssl", "x509", "-in", crt, "-noout", "-modulus"], capture_output=True, text=True)
+    m = re.fullmatch(r"Modulus=([0-9A-F]+)\n?", r.stdout)
+    if r.returncode or not m:
+        die(f"--fitk {crt} is not a readable RSA certificate")
+    return bytes.fromhex(m[1])
+
+
+def read_ik(path):
+    try:
+        text = Path(path).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        die(f"--ik {path}: cannot read it")
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", text):
+        die(f"--ik {path} must hold one 128-bit key as 32 hex digits")
+    return bytes.fromhex(text)
+
+
+AIC_LINE, AIC_TAG, AIC_IV_LINE = 64, 16, 9  # dss_semc_aic_hw.cfg CLL and MAClen, sw_app_0 IVapos
+# aictool's APP region: line n is AES-GCM under the image key, nonce (IVa || 0^4) ^ this ^ 64n
+AIC_APP_NONCE = bytes.fromhex("959218dd9e41d6f9d04cd883")
+ROTPK_SLOT = b"RTPK\x01\x01\x20\x00"  # magic, version 1.1, hash length 32, reserved
+
+
+def boot0_rotpk(be, key):
+    """(lines, ROTPK in its slot) of an aictool boot0.be, every line opened with the image key."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    step = AIC_LINE + AIC_TAG
+    if len(be) <= (AIC_IV_LINE + 1) * step or len(be) % step:
+        die(f"boot0.be is {len(be)} bytes, not whole {step}-byte aictool lines")
+    iv = be[AIC_IV_LINE * step:AIC_IV_LINE * step + 8]  # in clear
+    base = int.from_bytes(bytes(x ^ y for x, y in zip(iv + bytes(4), AIC_APP_NONCE)), "big")
+    gcm, plain = AESGCM(key), bytearray()
+    for n in range(len(be) // step):
+        if n == AIC_IV_LINE:
+            plain += bytes(AIC_LINE)
+            continue
+        try:
+            plain += gcm.decrypt((base ^ n * AIC_LINE).to_bytes(12, "big"), be[n * step:(n + 1) * step], None)
+        except InvalidTag:
+            die(f"boot0.be line {n} does not open with this image key: boot0 is encrypted with another one")
+    slots = [m.start() for m in re.finditer(re.escape(ROTPK_SLOT), plain)]
+    if len(slots) != 1:
+        die(f"boot0.be holds {len(slots)} ROTPK slots, not one")
+    return len(be) // step, plain[slots[0] + 8:slots[0] + 40].hex()
 
 
 # ---- kernel FIT signature (securepalette) -----------------------------------
@@ -1113,28 +1326,73 @@ FIT_EXC = ("data", "data-size", "data-position", "data-offset")  # never part of
 SHA256_DER = bytes.fromhex("3031300d060960864801650304020105000420")  # PKCS#1 DigestInfo prefix
 
 
+def fdt_header(b):
+    """(total size, struct offset, struct end, strings offset, strings end) of a device tree blob
+    that passes libfdt's fdt_check_header (which does not know where the blob ends), else None."""
+    if len(b) < 40:
+        return None
+    magic, total, off_struct, off_strings, off_rsv, version, last, _, size_strings, size_struct = \
+        struct.unpack(">10I", b[:40])
+    # each block within the tree; before v17 the struct size is unused
+    hdr = 40 if version >= 17 else 36 if version >= 3 else 32
+    end_struct, end_strings = (off_struct + size_struct, off_strings + size_strings) if version >= 17 else (total, total)
+    if magic != 0xd00dfeed or not hdr <= total or last > 17 or version < max(2, last) or not \
+            (hdr <= off_rsv <= total and hdr <= off_struct <= end_struct <= total
+             and hdr <= off_strings and off_strings + size_strings <= total):
+        return None
+    return total, off_struct, end_struct, off_strings, end_strings
+
+
 def fdt_parse(b):
     """(nodes, tags, struct offset, strings offset, total size) of a device tree blob:
-    nodes is {path: {property: bytes}}, tags [(tag, offset, next, name)] in the struct block."""
-    magic, total, off_struct, off_strings, _, _, _, _, _, size_struct = struct.unpack(">10I", b[:40])
-    if magic != 0xd00dfeed or total > len(b):
+    nodes is {path: {property: bytes}} in tree order, tags [(tag, offset, next, name)] in the struct block."""
+    h = fdt_header(b)
+    if not h:
         raise ValueError("not a device tree")
-    s = b[off_struct:off_struct + size_struct]
-    nodes, tags, path, o = {}, [], [], 0
+    total, off_struct, end_struct, off_strings, end_strings = h
+    if total > len(b):
+        raise ValueError("the tree runs past the end of the file")
+    off_rsv = struct.unpack(">I", b[16:20])[0]
+    for e in range(off_rsv, total - 15, 16):  # as fdt_num_mem_rsv: the map ends with a zero-size entry
+        if not int.from_bytes(b[e + 8:e + 16], "big"):
+            break
+    else:
+        raise ValueError("the memory reservation map has no end")
+    s = b[off_struct:end_struct]
+    nodes, tags, path, kids, o = {}, [], [], [], 0
     while True:
         tag, n, name = int.from_bytes(s[o:o + 4], "big"), o + 4, None
+        if tag != 1 and not tags:
+            raise ValueError("the tree does not start with its root node")
+        if tags and not path and tag != 9:  # as fdt_check_full
+            raise ValueError("the tree goes on after its root node")
         if tag == 1:    # begin node: name, NUL, padded to 4 bytes
             end = s.index(b"\0", n)
-            path.append(s[n:end].decode())
+            leaf = s[n:end].decode()
+            if "/" in leaf:  # pib keys nodes by path
+                raise ValueError(f"node name {leaf!r} has a '/'")
+            if leaf and not path:
+                raise ValueError("the root node has a name")
+            # libfdt finds "x" as "x" or the first "x@...": a sibling it could take instead is refused
+            if kids and any(leaf == k or "@" not in k and leaf.split("@")[0] == k
+                            or "@" not in leaf and k.split("@")[0] == leaf for k in kids[-1]):
+                raise ValueError(f"node {leaf} next to a node libfdt could find in its place")
+            if kids:
+                kids[-1].append(leaf)
+            kids.append([])
+            path.append(leaf)
             name, n = "/" + "/".join(path[1:]), (end + 4) & ~3
             nodes[name] = {}
         elif tag == 2:  # end node
             path.pop()
+            kids.pop()
         elif tag == 3:  # property: length, name offset, value padded to 4 bytes
             ln, nameoff = struct.unpack(">2I", s[n:n + 8])
-            strings = b[off_strings + nameoff:]
+            strings = b[off_strings + nameoff:end_strings]  # as libfdt's fdt_get_string
             name = strings[:strings.index(b"\0")].decode()
-            nodes["/" + "/".join(path[1:])][name] = s[n + 8:n + 8 + ln]
+            if kids[-1]:  # libfdt reads a node's properties only up to its first subnode
+                raise ValueError(f"property {name} after a subnode")
+            nodes["/" + "/".join(path[1:])].setdefault(name, s[n + 8:n + 8 + ln])  # libfdt takes the first
             n = (n + 8 + ln + 3) & ~3
         elif tag not in (4, 9) or n > len(s):
             raise ValueError("bad device tree structure")
@@ -1175,50 +1433,115 @@ def text(prop):
     return (prop or b"").rstrip(b"\0").decode(errors="replace")
 
 
+def cstr(prop):
+    """A property as C reads it: up to its first NUL."""
+    return (prop or b"").split(b"\0")[0].decode(errors="replace")
+
+
+def children(nodes, parent):
+    return [p for p in nodes if p != "/" and (p.rsplit("/", 1)[0] or "/") == parent]
+
+
+def subnode(nodes, parent, name):
+    """libfdt's fdt_subnode_offset: the first child called name or name@<unit>."""
+    return next((p for p in children(nodes, parent)
+                 if p.rsplit("/", 1)[1] == name or p.rsplit("/", 1)[1].startswith(name + "@")), None)
+
+
+def u32(props, name):
+    v = props.get(name)
+    if v is None or len(v) != 4:
+        raise ValueError(f"{name} is not one 32-bit cell")
+    return int.from_bytes(v, "big")
+
+
+def image_data(fit, total, props):
+    """An image's bytes where U-Boot's fit_image_get_data_and_size finds them."""
+    if "data-position" in props or "data-offset" in props:
+        pos = u32(props, "data-position") if "data-position" in props \
+            else ((total + 3) & ~3) + u32(props, "data-offset")  # after the tree, 4-aligned
+        size = u32(props, "data-size")
+        if pos + size > len(fit):
+            raise ValueError("its external data runs past the end of the file")
+        return fit[pos:pos + size]
+    if "data" not in props:
+        raise ValueError("it has no data")
+    return props["data"]
+
+
 def required_keys(*blobs):
     """{modulus: (name hint, exponent)} of every key marked required = "conf" in the
     device trees embedded in the given U-Boot images."""
     keys = {}
     for b in blobs:
         for m in re.finditer(re.escape(FDT_MAGIC), b):
-            try:
-                nodes = fdt_parse(b[m.start():])[0]
-            except (ValueError, IndexError, struct.error):
+            if not fdt_header(b[m.start():]):
                 continue
-            for path, props in nodes.items():
-                if path.startswith("/signature/") and text(props.get("required")) == "conf" \
-                        and "rsa,modulus" in props:
-                    keys[props["rsa,modulus"]] = (
-                        text(props.get("key-name-hint")),
-                        int.from_bytes(props.get("rsa,exponent", b"\x01\x00\x01"), "big"))
+            try:
+                nodes, _, _, _, total = fdt_parse(b[m.start():])
+            except (ValueError, IndexError, struct.error) as e:
+                die(f"U-Boot holds a device tree pib cannot read ({e}); its FIT keys cannot be checked")
+            sig = subnode(nodes, "/", "signature")  # U-Boot reads only this node's children
+            mine = {nodes[k]["rsa,modulus"]: (cstr(nodes[k].get("key-name-hint")),
+                                              int.from_bytes(nodes[k].get("rsa,exponent", b"\x01\x00\x01"), "big"))
+                    for k in (children(nodes, sig) if sig else [])
+                    if cstr(nodes[k].get("required")) == "conf" and "rsa,modulus" in nodes[k]}
+            try:  # the multi-DTB container: a FIT of device trees, each checked on its own
+                imgs = children(nodes, "/images")
+                container = imgs and all(image_data(b[m.start():], total, nodes[i])[:4] == FDT_MAGIC for i in imgs)
+            except ValueError:
+                container = False
+            if not mine and not container:
+                die(f"U-Boot's device tree {text(nodes.get('/', {}).get('model'))!r} requires no FIT key; "
+                    "a board using it would boot an unsigned kernel")
+            keys.update(mine)
     return keys
 
 
+# U-Boot's hash algorithms (common/hash.c) in sima_modalix_defconfig; only sha256 guards an image
+FIT_HASHES = {**{a: lambda d, a=a: hashlib.new(a, d).digest() for a in ("md5", "sha1", "sha256")},
+              "crc32": lambda d: zlib.crc32(d).to_bytes(4, "big"),
+              "crc16-ccitt": lambda d: binascii.crc_hqx(d, 0).to_bytes(2, "big")}
+
+
 def fit_check(fit, keys):
-    """Die unless the FIT's default configuration is signed by every key in keys, the
-    signature covers the configuration and its images, and each image matches its hash."""
+    """Die unless the FIT's configuration "conf" (what the boards boot) is signed by every key in
+    keys, the signature covers the configuration and its images, and each image matches its hashes."""
     try:
         nodes, tags, off_struct, off_strings, total = fdt_parse(fit)
+        if tags[-1][2] != struct.unpack(">I", fit[36:40])[0]:  # as U-Boot's fdt_find_regions
+            raise ValueError("the struct block does not end at FDT_END")
     except (ValueError, IndexError, struct.error) as ex:
         die(f"the kernel fitImage is not a FIT: {ex}")
-    conf = "/configurations/" + text(nodes.get("/configurations", {}).get("default"))
+    for p in nodes:  # U-Boot's fdt_check_no_at, and fdt_find_regions' 200-byte path buffer and depth
+        if p.count("/") >= 32:
+            die(f"the kernel fitImage nests nodes deeper than U-Boot reads ({p[:40]}...)")
+        if "@" in p:
+            die(f"the kernel fitImage has a node name with '@' ({p}); U-Boot refuses it")
+        if p != "/" and len(p.rsplit("/", 1)[0] or "/") + 2 + len(p.rsplit("/", 1)[1]) >= 200:
+            die(f"the kernel fitImage has a node path too long for U-Boot ({p[:40]}...)")
+    conf = "/configurations/conf"  # bootm ${fit_addr}#conf
     if conf not in nodes:
-        die("the kernel fitImage has no default configuration")
-    if f"/images/{text(nodes[conf].get('kernel'))}" not in nodes:
-        die("the kernel fitImage's default configuration has no kernel")
+        die("the kernel fitImage has no configuration 'conf', which the boards boot")
+    if f"/images/{cstr(nodes[conf].get('kernel'))}" not in nodes:
+        die("the kernel fitImage's configuration 'conf' has no kernel")
     images = sorted({f"/images/{v}" for k, val in nodes[conf].items() if k != "description"
                      for v in text(val).split("\0") if f"/images/{v}" in nodes})
-    sigs = [p for p, props in nodes.items()
-            if p.startswith(conf + "/") and "value" in props and "hashed-nodes" in props]
+    hashes = {i: [h for h in children(nodes, i) if h.rsplit("/", 1)[1].startswith("hash")] for i in images}
+    sigs = [p for p in children(nodes, conf) if p.rsplit("/", 1)[1].startswith("signature")]
     for modulus, (hint, exponent) in keys.items():
         for sig in sigs:
             props = nodes[sig]
-            if text(props.get("algo")).split(",")[0] != "sha256" or \
-                    text(props.get("padding")) not in ("", "pkcs-1.5"):
-                continue  # only sha256 with PKCS#1 v1.5 padding is checked here
+            if cstr(props.get("algo")) != "sha256,rsa2048" or props.get("padding", b"pkcs-1.5\0") != b"pkcs-1.5\0" \
+                    or len(props.get("value", b"")) != len(modulus) or not props.get("hashed-nodes", b"").endswith(b"\0") \
+                    or props["hashed-nodes"].count(b"\0") > 100 or len(props.get("hashed-strings", b"12345678")) != 8:
+                continue  # the only algorithm U-Boot's rsa2048 key verifies, as U-Boot reads it
             inc = text(props["hashed-nodes"]).split("\0")
+            regions = fit_regions(tags, inc)
+            if len(regions) >= 20 + 7 * len(inc) - 1:  # U-Boot's "Too many hash regions"
+                continue
             h = hashlib.sha256()
-            for a, z in fit_regions(tags, inc):
+            for a, z in regions:
                 h.update(fit[off_struct + a:off_struct + z])
             if "hashed-strings" in props:
                 h.update(fit[off_strings:off_strings + int.from_bytes(props["hashed-strings"][4:8], "big")])
@@ -1227,8 +1550,7 @@ def fit_check(fit, keys):
             got = pow(int.from_bytes(props["value"], "big"), exponent, int.from_bytes(modulus, "big"))
             if got.to_bytes(k, "big") != want:
                 continue
-            hashes = [p for p in nodes if "value" in nodes[p] and p.rsplit("/", 1)[0] in images]
-            missing = [n for n in (conf, *images, *hashes) if n not in inc]
+            missing = [n for n in (conf, *images, *sum(hashes.values(), [])) if n not in inc]
             if missing:
                 die(f"the kernel FIT signature does not cover {', '.join(missing)}")
             break
@@ -1236,35 +1558,40 @@ def fit_check(fit, keys):
             die(f"the kernel fitImage is not signed by U-Boot's required key {hint!r}; "
                 "a secure-boot board would not boot it")
     for img in images:
-        props = nodes[img]
-        if "data" in props:
-            data = props["data"]
-        else:  # external data: absolute, or relative to the end of the tree (4-aligned)
-            size = int.from_bytes(props.get("data-size", b""), "big")
-            pos = int.from_bytes(props["data-position"], "big") if "data-position" in props \
-                else ((total + 3) & ~3) + int.from_bytes(props.get("data-offset", b""), "big")
-            data = fit[pos:pos + size]
-        hs = [h for hp, h in nodes.items() if hp.startswith(img + "/hash") and "value" in h
-              and text(h.get("algo")) in hashlib.algorithms_guaranteed]  # crc32 and the like are skipped
-        if not hs:
+        try:
+            data = image_data(fit, total, nodes[img])
+        except ValueError as e:
+            die(f"the kernel fitImage: {img}: {e}")
+        strong = False
+        for hp in hashes[img]:  # as U-Boot's fit_image_check_hash on the board
+            h = nodes[hp]
+            if len(h.get("uboot-ignore", b"")) == 4 and h["uboot-ignore"] != bytes(4):
+                continue
+            algo = cstr(h.get("algo"))
+            if algo not in FIT_HASHES or "value" not in h:
+                die(f"the kernel fitImage: {hp} is a hash U-Boot cannot check")
+            if FIT_HASHES[algo](data) != h["value"]:
+                die(f"the kernel fitImage: {img} does not match its {algo} hash")
+            strong |= algo == "sha256"
+        if not strong:
             die(f"the kernel fitImage: {img} has no hash that can be checked")
-        for h in hs:
-            if hashlib.new(text(h["algo"]), data).digest() != h["value"]:
-                die(f"the kernel fitImage: {img} does not match its {text(h['algo'])} hash")
 
 
 FIP_MAGIC = 0xAA640001
 BL33_UUID = bytes.fromhex("d6d0eea7fcead54b97829934f234b6e4")
 
 
-def fip_bl33(fip):
-    """The U-Boot (BL33) image inside a firmware image package, None if it has none."""
-    if len(fip) < 16 or struct.unpack_from("<I", fip)[0] != FIP_MAGIC:
+def fip_entry(fip, want):
+    """The image with UUID want inside /boot/fip.bin, None if it has none."""
+    magic, serial = struct.unpack_from("<II", fip.ljust(8, b"\0"))
+    if len(fip) < 16 or magic != FIP_MAGIC or not serial:  # TF-A's is_valid_header
         return None
     for off in range(16, len(fip) - 39, 40):  # 16-byte header, 40-byte entries
         uuid, pos, size = struct.unpack_from("<16sQQ", fip, off)
-        if uuid == BL33_UUID:
-            return fip[pos:pos + size] if pos + size <= len(fip) else None
+        if uuid == want:
+            if pos + size > len(fip):
+                die("/boot/fip.bin: a FIP entry runs past the end of the file")
+            return fip[pos:pos + size]
         if uuid == bytes(16):
             break
     return None
@@ -1273,21 +1600,326 @@ def fip_bl33(fip):
 def check_fip_uboot(root):
     """The board boots the U-Boot inside fip.bin; u-boot.bin must be that one."""
     boot = Path(root) / "boot"
-    if fip_bl33((boot / "fip.bin").read_bytes()) != (boot / "u-boot.bin").read_bytes():
+    if fip_entry((boot / "fip.bin").read_bytes(), BL33_UUID) != (boot / "u-boot.bin").read_bytes():
         die("/boot/u-boot.bin is not the U-Boot inside /boot/fip.bin; the board boots the "
             "one in fip.bin, which the ATF package carries, so this U-Boot would not run")
+
+
+# TF-A's TBBR chain of trust (tools/cert_create/src/tbbr/tbb_cert.c). UUIDs from
+# include/tools_share/firmware_image_package.h, OID arcs 1.3.6.1.4.1.4128.2100.<arc> from tbbr_oid.h.
+TBBR = {k: bytes.fromhex(v) for k, v in {
+    "trusted_key_cert": "827ee890f860e411a1b4777a21b4f94c", "tb_fw_cert": "d6e269ea5d63e4118d8c9fbabe9956a5",
+    "soc_fw_key_cert": "8ab8beccf960e4119ad0eb4822d8dcf8", "soc_fw_content_cert": "e2b20c205e63e4119ce8abccf92bb666",
+    "tos_fw_key_cert": "9477d603fb60e41185ddb7105b8cee04", "tos_fw_content_cert": "a49f44115e63e41187283f05722af33d",
+    "nt_fw_key_cert": "8ad5832afb60e4118aafdf30bbc49859", "nt_fw_content_cert": "8ec4c1f35d63e411a7a987ee40b23fa7"}.items()}
+# hash extension arc: (image, UUID) of each image modalix's BL1 and BL2 load (no config image).
+# cert_create signs an all-zero hash for an optional image it was not given; fiptool leaves an
+# empty image out of the FIP.
+TBBR_HASHES = {arc: (name, bytes.fromhex(u)) for arc, name, u in (
+    (201, "bl2", "5ff9ec0b4d223e4da544c39d81c73f0a"), (603, "bl31", "47d4086d4cfe98469b952950cbbd5a00"),
+    (1001, "bl32", "05d0e18953dc13478d2b500a4b7a3e38"), (1002, "bl32_extra1", "0b70c29b2a5a78409f650a5682738288"),
+    (1003, "bl32_extra2", "8ea87bb1cfa23f4d85fde7bba50220d9"), (1201, "bl33", "d6d0eea7fcead54b97829934f234b6e4"))}
+DIGESTS = {bytes.fromhex(k): v for k, v in {  # ecdsa-with-SHA*, sha* (signature and DigestInfo algorithms)
+    "2a8648ce3d040302": "sha256", "2a8648ce3d040303": "sha384", "2a8648ce3d040304": "sha512",
+    "608648016503040201": "sha256", "608648016503040202": "sha384", "608648016503040203": "sha512"}.items()}
+
+
+def der(b):
+    """The DER elements in b: [(whole element, its value)]."""
+    out, i = [], 0
+    while i < len(b):
+        n, k = b[i + 1], 0
+        if n & 0x80:
+            k = n & 0x7f
+            n = int.from_bytes(b[i + 2:i + 2 + k], "big")
+        start = i + 2 + k
+        if not k <= 4 or start + n > len(b):
+            raise ValueError("bad DER length")
+        out.append((b[i:start + n], b[start:start + n]))
+        i = start + n
+    return out
+
+
+def tbbr_oid(arc):
+    """DER body of 1.3.6.1.4.1.4128.2100.<arc>."""
+    out = bytes.fromhex("2b06010401a020")
+    for n in (2100, arc):
+        b = [n & 0x7f]
+        while n > 0x7f:
+            n >>= 7
+            b.insert(0, 0x80 | n & 0x7f)
+        out += bytes(b)
+    return out
+
+
+def tbbr_cert(fip, name):
+    """(key, {extension OID: value}) of a TBBR certificate in fip.bin, once its signature verifies
+    against the key it carries: cert_create signs every certificate with that key."""
+    cert = fip_entry(fip, TBBR[name])
+    if not cert:
+        die(f"/boot/fip.bin has no {name}; TF-A would not boot it")
+    (whole, body), = der(cert)  # one Certificate, the whole entry, as TF-A's cert_parse wants
+    tbs, alg, sig = der(body)
+    f = der(tbs[1])  # version, serial, signature, issuer, validity, subject, key, [3] extensions
+    md = DIGESTS.get(der(der(alg[1])[0][0])[0][1])
+    # what cert_parse checks outside the signed bytes: tags, v3, one algorithm, a whole-byte signature that
+    # is one ECDSA-Sig-Value with nothing after it (openssl dgst would read only the key's size of it)
+    if not md or len(f) < 8 or (whole[0], tbs[0][0], alg[0][0], sig[0][0], f[7][0][0]) != (0x30, 0x30, 0x30, 3, 0xa3) \
+            or f[0][0] != b"\xa0\x03\x02\x01\x02" or alg[0] != f[2][0] or sig[1][:1] != b"\0" \
+            or [e[0][:1] for e in der(sig[1][1:])] != [b"\x30"] \
+            or [e[0][:1] for e in der(der(sig[1][1:])[0][1])] != [b"\x02"] * 2:
+        die(f"/boot/fip.bin: {name} is not a certificate TF-A's cert_create makes")
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        (t / "tbs").write_bytes(tbs[0])
+        (t / "sig").write_bytes(sig[1][1:])  # BIT STRING without its unused-bits byte
+        pem = subprocess.run(["openssl", "pkey", "-pubin", "-inform", "DER"], input=f[6][0], capture_output=True)
+        (t / "key").write_bytes(pem.stdout)
+        if pem.returncode or subprocess.run(["openssl", "dgst", f"-{md}", "-verify", t / "key", "-signature",
+                                             t / "sig", t / "tbs"], capture_output=True).returncode:
+            die(f"/boot/fip.bin: the signature of {name} does not verify")
+    exts = {}
+    for whole, _ in der(der(f[7][1])[0][1]):  # Extension: OID, [critical], OCTET STRING
+        p = der(der(whole)[0][1])
+        exts[p[0][1]] = p[-1][1]
+    return f[6][0], exts
+
+
+def check_fip_chain(fip, anchor):
+    """fip.bin as BL1 and BL2 check it: the trusted key and BL2 certificates are signed with the ROT
+    key whose sha256 is anchor (hex), each certificate below with the key its parent names, and
+    every image matches the hash its content certificate signs. NV counters are not checked."""
+    try:
+        tk_key, tk = tbbr_cert(fip, "trusted_key_cert")
+        tb_key, tb = tbbr_cert(fip, "tb_fw_cert")
+        if any(hashlib.sha256(k).hexdigest() != anchor for k in (tk_key, tb_key)):
+            die("/boot/fip.bin is signed with a ROT key other than the one the secure tRoot "
+                "anchors, so TF-A would not boot it; build ATF with that key")
+        content = [("tb_fw_cert", tb)]
+        for part, world, arc in (("soc_fw", 302, 501), ("tos_fw", 302, 901), ("nt_fw", 303, 1101)):
+            key, kx = tbbr_cert(fip, f"{part}_key_cert")
+            if key != tk.get(tbbr_oid(world)):
+                die(f"/boot/fip.bin: {part}_key_cert is not signed with the key the trusted key certificate names")
+            key, cx = tbbr_cert(fip, f"{part}_content_cert")
+            if key != kx.get(tbbr_oid(arc)):
+                die(f"/boot/fip.bin: {part}_content_cert is not signed with the key its key certificate names")
+            content.append((f"{part}_content_cert", cx))
+        for (cert, exts), arc in zip(content, (201, 603, 1001, 1201)):
+            if tbbr_oid(arc) not in exts or not fip_entry(fip, TBBR_HASHES[arc][1]):
+                die(f"/boot/fip.bin has no {TBBR_HASHES[arc][0]} that {cert} signs")
+        for cert, exts in content:
+            for arc, (image, uuid) in TBBR_HASHES.items():
+                if tbbr_oid(arc) in exts:
+                    alg, want = der(der(exts[tbbr_oid(arc)])[0][1])  # DigestInfo
+                    md, data = DIGESTS.get(der(alg[1])[0][1]), fip_entry(fip, uuid)
+                    absent = data is None and want[1] in (bytes(len(want[1])), md and hashlib.new(md).digest())
+                    if not md or not absent and hashlib.new(md, data or b"").digest() != want[1]:
+                        die(f"/boot/fip.bin: {image} does not match the hash {cert} signs")
+    except (IndexError, ValueError):
+        die("/boot/fip.bin holds a malformed certificate; TF-A would not boot it")
+
+
+def check_rotpk(root):
+    """securepalette: fip.bin must be signed with the ROT key tRoot anchors (its rotpk.hash)."""
+    boot = Path(root) / "boot"
+    anchor = boot / "secure/rotpk.hash"
+    if not anchor.is_file():
+        die("the secure tRoot has no /boot/secure/rotpk.hash; fip.bin's ROT key cannot be checked")
+    check_fip_chain((boot / "fip.bin").read_bytes(), anchor.read_text().strip().lower())
 
 
 def check_secure_boot(root, dev):
     """securepalette: the kernel FIT must verify against the keys U-Boot requires."""
     boot = Path(root) / "boot"
-    keys = required_keys((boot / "u-boot.bin").read_bytes(), (boot / "fip.bin").read_bytes())
+    keys = required_keys((boot / "u-boot.bin").read_bytes())  # = fip.bin's BL33 (check_fip_uboot)
     if not keys:
         die("U-Boot holds no required FIT key; a secure-boot board would not verify the kernel")
     if not dev and any(hint == "dev" for hint, _ in keys.values()):
-        die("U-Boot trusts the development FIT key 'dev'; securepalette builds with it "
-            "need --dev (a production key comes with SiMa.ai's ATF and U-Boot packages)")
+        die("U-Boot trusts the development FIT key 'dev'; securepalette builds with it need --dev")
     fit_check((boot / "fitImage").read_bytes(), keys)
+
+
+def rekey_inputs(ws, target):
+    """(troot-<target>-pib deb, ROTPK, PKf, IK, aictool licence, aictool, {cfg name: bytes}): what
+    re-keying the secure tRoot needs. aictool and its cfgs are Synopsys's, under NDA: the customer's
+    files, their bytes checked here."""
+    if os.uname().machine != "x86_64":
+        die("re-keying the secure tRoot needs an x86-64 host (aictool is an x86 program); "
+            "build with --dev to keep SiMa.ai's keys")
+    want = f"troot-{target}-pib"
+    debs = [d for d in sorted((ws / DEBS).glob("*.deb"))
+            if run(["dpkg-deb", "-f", d, "Package"]).strip() == want]
+    if not debs:
+        die(f"securepalette puts SiMa.ai's secure tRoot on your keys: put a signed {want} in "
+            f"{DEBS}/, or build with --dev to keep SiMa.ai's keys")
+    rot = ws / "keys/rot-key.pem"
+    if not rot.is_file():
+        die(f"{rot} not found (pib keys rot creates it)")
+    keys = [read_troot_key(ws / "keys" / n) for n in TROOT_KEYS]
+    if keys[0].lower() == keys[1].lower():
+        die("keys/troot-encryption.key and keys/troot-image.key are the same key: create your own with pib keys troot")
+    lic = os.environ.get("PIB_AIC_LICENSE")  # SiMa.ai does not distribute it; host/pib mounts it
+    if not lic:
+        die("securepalette re-keys the tRoot with aictool, which needs its licence: set PIB_AIC_LICENSE "
+            "to your dss_semc_aic.lic, or build with --dev")
+    if not Path(lic).is_file():
+        die(f"PIB_AIC_LICENSE {lic} not found")
+    lic_data = Path(lic).read_bytes()  # checked once; aictool gets a copy of these bytes
+    if not all(LIC_LINE.fullmatch(ln) for ln in lic_data.splitlines()):
+        die(f"PIB_AIC_LICENSE {lic} must hold only comments and its licensekey line: "
+            "aictool reads it after keys.cfg, so a key or IV in it would replace yours")
+    if hashlib.sha256(lic_data).hexdigest() != AIC_LICENSE_SHA256:
+        die(f"PIB_AIC_LICENSE {lic} is not the aictool licence pib re-keys with (sha256 {AIC_LICENSE_SHA256})")
+    tool = os.environ.get("PIB_AICTOOL")  # host/pib mounts it, like the licence
+    if not tool:
+        die("securepalette re-keys the tRoot with aictool, which SiMa.ai does not distribute: set "
+            "PIB_AICTOOL to your aictool, or build with --dev")
+    if not Path(tool).is_file():
+        die(f"PIB_AICTOOL {tool} not found")
+    data = Path(tool).read_bytes()
+    if hashlib.sha256(data).hexdigest() != AICTOOL_SHA256:
+        die(f"PIB_AICTOOL {tool} is not the aictool pib re-keys with (sha256 {AICTOOL_SHA256})")
+    cfgs = {}
+    for var, (name, want) in AIC_CFGS.items():
+        cfg = os.environ.get(var)  # host/pib mounts it, like aictool
+        if not cfg:
+            die(f"securepalette re-keys the tRoot with aictool's {name}, which SiMa.ai does not distribute: "
+                f"set {var} to it, or build with --dev")
+        if not Path(cfg).is_file():
+            die(f"{var} {cfg} not found")
+        cfgs[name] = KEY_LINE.sub(b"", Path(cfg).read_bytes())  # pib supplies PKf and IK (keys.cfg)
+        if hashlib.sha256(cfgs[name]).hexdigest() != want:
+            die(f"{var} {cfg} is not the {name} pib re-keys with (sha256 {want} without its PKf/IK lines)")
+    return debs[0], rotpk(rot), *keys, lic_data, data, cfgs
+
+
+AICTOOL_SHA256 = "dec7f42766938b20cad9d4d97ae821617a44b8c38e63da77ac96c189af15d24b"  # UPSTREAM
+AIC_LICENSE_SHA256 = "ea812b00e36b90283296a021a0b4c5eefb8784f33c87ab921cf7dd4c5336ab83"  # UPSTREAM
+# aictool's cfgs from the same dvboot commit as aictool, their PKf/IK lines dropped (KEY_LINE)
+AIC_CFGS = {"PIB_AIC_HW_CFG": ("dss_semc_aic_hw.cfg", "ec7cff60bd38101510567c11380f48dcdf6440b467e0ebbac892a550f4fbd738"),
+            "PIB_AIC_SW_CFG": ("dss_semc_aic_sw.cfg", "5bc77587c08c3ce232c7489b22b3bab4f20af9bb1016956a141d027f53e9af02"),
+            "PIB_AIC_APP_CFG": ("dss_semc_aic_sw_app_0.cfg",
+                                "c067e984741e68dd95a405137585208b7d58329237283f2cd6df0f91e03e53de")}
+KEY_LINE = re.compile(rb"^[^\S\n]*(?:PKf|IK)[^\S\n]*=.*(?:\n|\Z)", re.M)
+LIC_LINE = re.compile(rb"\s*(?:#.*|licensekey\s*=\s*[0-9a-z]+\s*)?")  # a line of the licence
+
+
+def rekey_troot(root, ws, target):
+    """Put the customer's ROTPK into the plain secure boot0 and encrypt boot0 with the image
+    key and the BBR (which carries that key) with the eFuse key; replace the installed tRoot."""
+    deb, anchor, pkf, ik, lic, tool, cfgs = rekey_inputs(ws, target)
+    check_debs(ws, load_config(ws))  # again: custom-debs/ may have changed since pib build began
+    want = run(["dpkg-deb", "-f", deb, "Version"]).strip()
+    have = dict(installed(root)).get(f"troot-{target}-secure")
+    if have != want:
+        die(f"{deb.name} is version {want}, but the image installs troot-{target}-secure {have}: "
+            "use the troot-pib package of the same release")
+    boot = Path(root) / "boot"
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t); x = t / "deb"  # the deb apart from the scratch files: no link of its can reach them
+        run(["dpkg-deb", "-x", deb, x])
+        src = x / f"usr/share/troot-{target}-pib"
+        if any(p.is_symlink() for p in x.rglob("*")):
+            die(f"{deb.name} holds a symbolic link")
+        # SiMa.ai vouches for the plain files through troot-<t>-secure, which comes from its repo
+        vouch = Path(root) / f"usr/share/troot-{target}-secure/troot-{target}-pib.sha256"
+        if not vouch.is_file():
+            die(f"troot-{target}-secure {have} has no troot-{target}-pib.sha256 to check {deb.name} against: "
+                "use a release that has one, or build with --dev")
+        listed = {path: h for h, path in (ln.split(None, 1) for ln in vouch.read_text().splitlines())}
+        if {str(p.relative_to(x)): sha256(p) for p in src.rglob("*") if p.is_file()} != listed:
+            die(f"{deb.name} does not match the troot-{target}-pib.sha256 of troot-{target}-secure {have}")
+        try:
+            lay = dict(ln.split("=", 1) for ln in (src / "layout.env").read_text().split())
+            off, koff, blob_off, iv_off, bl1_off, bl1_size, fip_off, fip_size = (int(lay[k], 0) for k in (
+                "ROTPK_SLOT_OFFSET", "IMAGE_KEY_OFFSET", "BOOT0_BLOB_OFFSET", "APP_IV_OFFSET",
+                "BL1_OFFSET", "BL1_SIZE", "FIP_OFFSET", "FIP_SIZE"))
+        except (OSError, ValueError, KeyError):
+            die(f"{deb.name}: missing or malformed layout.env")
+        try:  # the shipped slot is zeroed: SiMa.ai's ROTPK is the one troot-<t>-secure installed
+            sima_anchor = bytes.fromhex((boot / "secure/rotpk.hash").read_text().strip())
+            if len(sima_anchor) != 32:
+                raise ValueError
+        except (OSError, ValueError):
+            die(f"troot-{target}-secure {have}: missing or malformed /boot/secure/rotpk.hash")
+        if bytes.fromhex(anchor) == sima_anchor:
+            die("keys/rot-key.pem is SiMa.ai's ROT key: create your own with pib keys rot, "
+                "or build with --dev")
+        # boot0 runs its own BL1 and falls back to its own FIP: the image's ATF, on the customer's key
+        try:
+            bl1, fip = (boot / "bl1.bin").read_bytes(), (boot / "fip.bin").read_bytes()
+        except OSError:
+            die("the image lacks /boot/bl1.bin or /boot/fip.bin to put into boot0")
+        if not bl1 or not fip:
+            die("/boot/bl1.bin or /boot/fip.bin is empty; boot0 would carry no ATF")
+        check_fip_chain(fip, anchor.lower())  # anchor: keys/rot-key.pem's
+        for name, data, size in (("bl1.bin", bl1, bl1_size), ("fip.bin", fip, fip_size)):
+            if len(data) > size:
+                die(f"/boot/{name} is {len(data)} bytes, more than the {size} boot0 holds")
+        (t / "keys.cfg").write_text(f"PKf = 0x{pkf}\nIK = 0x{ik}\n")
+        a = t / "cfg"; a.mkdir()
+        for name, data in cfgs.items():  # the bytes checked, as for aictool
+            (a / name).write_bytes(data)
+        (t / "aictool").write_bytes(tool)  # the bytes checked, not the file, which may change
+        (t / "aic.lic").write_bytes(lic)
+        (t / "aictool").chmod(0o700)
+
+        def aictool(cfg, plain, out, *extra):
+            run([t / "aictool", "-f", a / "dss_semc_aic_hw.cfg", "-f", a / cfg, "-f", t / "keys.cfg",
+                 "-f", t / "aic.lic", "-s", plain, "-o", out, "--format=binary-be", *extra])
+            return out.read_bytes()
+        made = {}
+        for build in ("Debug", "Release"):
+            plain = bytearray((src / build / "boot0.bin").read_bytes())
+            # the slot: 'RTPK', version 1.1, hash length 32, reserved, then the hash
+            if not 0 <= off <= len(plain) - 40 or plain[off:off + 8] != b"RTPK\x01\x01\x20\x00":
+                die(f"{deb.name}: no ROTPK slot at {off} in {build}/boot0.bin")
+            if not 16 <= koff <= (src / build / "bbr.bin").stat().st_size - 16:
+                die(f"{deb.name}: IMAGE_KEY_OFFSET {koff} is outside {build}/bbr.bin")
+            if not 0 <= iv_off <= len(plain) - 8:
+                die(f"{deb.name}: APP_IV_OFFSET {iv_off} is outside {build}/boot0.bin")
+            for name, at, size, data in (("BL1", bl1_off, bl1_size, bl1), ("FIP", fip_off, fip_size, fip)):
+                if not 0 <= at <= len(plain) - size:
+                    die(f"{deb.name}: the {name} region {at}+{size} is outside {build}/boot0.bin")
+                plain[at:at + size] = data.ljust(size, b"\0")
+            plain[off + 8:off + 40] = bytes.fromhex(anchor)
+            # a fresh IV per encryption, not the cfgs' fixed ones: GCM must never reuse a nonce;
+            # boot0 reads its copy at APP_IV_OFFSET as the salt to verify the images it loads
+            iva = secrets.token_hex(8)
+            plain[iv_off:iv_off + 8] = bytes.fromhex(iva)
+            (t / "boot0.bin").write_bytes(plain)
+            boot0 = aictool("dss_semc_aic_sw_app_0.cfg", t / "boot0.bin", t / "boot0.be",
+                            "--define", f"IVa=0x{iva}")
+            bbr = aictool("dss_semc_aic_sw.cfg", src / build / "bbr.bin", t / "bbr.be",
+                          "--define", f"IVc=0x{secrets.token_hex(8)}", "--define", f"Koff={koff}")
+            if not len(bbr) <= blob_off <= 1 << 20:
+                die(f"{deb.name}: BOOT0_BLOB_OFFSET {blob_off} is not between the encrypted "
+                    f"BBR's size {len(bbr)} and 1 MiB")
+            made[build] = boot0, bbr.ljust(blob_off, b"\0") + boot0
+        # SiMa.ai's keys, ROTPK and the cfgs' own IVs give back what troot-<t>-secure installed: boot0 is
+        # encrypted with the image key alone, the BBR's first 16 bytes (before the image key) with the eFuse key
+        sima = boot / "Release"
+        plain = bytearray((src / "Release/boot0.bin").read_bytes())
+        plain[off + 8:off + 40] = sima_anchor
+        (t / "boot0.bin").write_bytes(plain)
+        keys = dict(zip(TROOT_KEYS, (pkf, ik)))
+        for e, i in (TROOT_KEYS, TROOT_KEYS[::-1]):  # each key in either role: neither may be SiMa.ai's
+            (t / "keys.cfg").write_text(f"PKf = 0x{keys[e]}\nIK = 0x{keys[i]}\n")
+            if aictool("dss_semc_aic_sw_app_0.cfg", t / "boot0.bin", t / "x.be") == (sima / "boot0.be").read_bytes():
+                die(f"keys/{i} is SiMa.ai's image key: create your own with pib keys troot, "
+                    "or build with --dev")
+            if aictool("dss_semc_aic_sw.cfg", src / "Release/bbr.bin", t / "x.be", "--define", f"Koff={koff}")[:16] == \
+                    (sima / "troot_blob.be").read_bytes()[:16]:
+                die(f"keys/{e} is SiMa.ai's eFuse key: create your own with pib keys troot, "
+                    "or build with --dev")
+    for build, (boot0, blob) in made.items():  # nothing is replaced unless both builds re-keyed
+        (boot / build / "boot0.be").write_bytes(boot0)
+        (boot / build / "troot_blob.be").write_bytes(blob)
+    (boot / "secure/rotpk.hash").write_text(anchor + "\n")
+    (ws / "build/rekey.json").write_text(json.dumps({  # write_manifest checks out/ against it
+        "deb": deb.name, "deb_sha256": sha256(deb),
+        "boot0_sha256": hashlib.sha256(made["Release"][0]).hexdigest()}))
+    print(f"pib: secure tRoot re-keyed from {deb.name}; ROTPK {anchor}")
 
 
 # ---- build-time hook and cleanup ------------------------------------------
@@ -1359,12 +1991,14 @@ def cmd_finish(a):
     if len(sets) != 1:
         die(f"the boot partition would mix kernel/DTB sets: {', '.join(sets) or 'none'}")
     if not policy["own_sources"]:
-        for pre, what in ROOTS:
-            pk = [p for p in out if p["name"].startswith(pre)]
-            if any(p["origin"] != "sima" for p in pk):
-                die(f"the {what} package must come from SiMa.ai's repo, not "
-                    f"{', '.join(p['origin'] for p in pk)}")
+        for pre, what, ok in ROOTS:
+            bad = [p["origin"] for p in out if p["name"].startswith(pre) and p["origin"] not in ok]
+            if bad:
+                die(f"the {what} package cannot come from {', '.join(bad)}")
     if policy["base"] == "securepalette":
+        if not policy["dev"]:
+            rekey_troot(root, Path(a.build).parent, policy["target"])
+        check_rotpk(root)
         check_secure_boot(root, policy["dev"])
     (Path(a.build) / "packages.json").write_text(json.dumps(out, indent=1) + "\n")
     if policy.get("vendor"):
@@ -1497,6 +2131,12 @@ def parser():
     s.add_argument("--out", default="keys")
     s.add_argument("--cn", default="Customer")
     s.set_defaults(fn=cmd_keys_fit)
+    s = keys.add_parser("rot", help="create the ROT key ATF and the re-keyed secure tRoot use")
+    s.add_argument("--out", default="keys")
+    s.set_defaults(fn=cmd_keys_rot)
+    s = keys.add_parser("troot", help="create the tRoot encryption and image keys (securepalette)")
+    s.add_argument("--out", default="keys")
+    s.set_defaults(fn=cmd_keys_troot)
     for name, fn, text in (
             ("init", cmd_keys_init, "create the customer CA and SWU leaf"),
             ("renew", cmd_keys_renew, "replace the SWU leaf with a new one from the same CA")):
@@ -1518,7 +2158,7 @@ def parser():
 
     s = sub.add_parser("build", help="run the image build (rs build)")
     s.add_argument("--dev", action="store_true",
-                   help="throwaway signing key, version gets -dev")
+                   help="throwaway signing key, version gets +dev")
     s.add_argument("--sign", action="store_true", help="sign and verify the completed bundle using your configured key")
     s.add_argument("--supplier", help="SBOM distro supplier (default SiMa.ai)")
     s.set_defaults(fn=cmd_build)
@@ -1541,6 +2181,10 @@ def parser():
     s.add_argument("--ca", metavar="CRT", help="default: signing.ca from image.yaml")
     s.add_argument("--manifest", metavar="JSON",
                    help="also check boot0.be against the build manifest")
+    s.add_argument("--ik", metavar="KEY", help="check boot0.be is encrypted with this tRoot image key")
+    s.add_argument("--rotpk", metavar="KEY", help="check fip.bin (and with --ik boot0's ROTPK slot) "
+                   "against this ROT key, its public key or its ROTPK")
+    s.add_argument("--fitk", metavar="CRT", help="check U-Boot requires this FIT key and fitImage is signed with it")
     s.set_defaults(fn=cmd_verify)
 
     s = sub.add_parser("clean", help="detach loop devices and volume groups "

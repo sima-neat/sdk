@@ -95,7 +95,7 @@ class Workflow(unittest.TestCase):
                 target.with_suffix('.manifest.json').touch()
                 Path('out/elxr-minimal-modalix-3.0.0.1-agate-arm64.swu').touch()
                 Path('out/elxr-minimal-modalix-3.0.0.2-agate-arm64.unsigned.swu').touch()
-                Path('out/elxr-minimal-modalix-3.0.0.2-dev-agate-arm64.swu').touch()
+                Path('out/elxr-minimal-modalix-3.0.0.2+dev-agate-arm64.swu').touch()
                 args = argparse.Namespace(swu=None, ca=None, manifest=None)
                 # Stop at archive reading: this checks input resolution without faking signatures.
                 with patch.object(cli, 'read_swu', side_effect=RuntimeError('resolved')):
@@ -104,6 +104,32 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(args.swu, str(target))
                 self.assertEqual(args.ca, 'keys/test-ca.crt')
                 self.assertEqual(args.manifest, str(target.with_suffix('.manifest.json')))
+            finally:
+                os.chdir(old)
+
+    def test_sign_selects_dev_bundle_when_no_release_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path.cwd()
+            os.chdir(tmp)
+            try:
+                Path('out').mkdir()
+                Path('image.yaml').write_text('base: minimal\ntarget: modalix\nversion: 3.0.0.2\n')
+                dev = Path('out/elxr-minimal-modalix-3.0.0.2+dev-agate-arm64.swu')
+                dev.touch()
+                Path('out/elxr-minimal-modalix-3.0.0.1+dev-agate-arm64.swu').touch()
+                picked = []
+                def stop(swu, d):
+                    picked.append(Path(swu).name)
+                    raise RuntimeError('resolved')
+                args = argparse.Namespace(swu=None, dev=True, key=None, cert=None, pkcs11=None, encrypt=False)
+                with patch.object(cli, 'read_swu', side_effect=stop):
+                    with self.assertRaisesRegex(RuntimeError, 'resolved'):
+                        cli.cmd_sign(args)
+                    release = Path('out/elxr-minimal-modalix-3.0.0.2-agate-arm64.swu')
+                    release.touch()
+                    with self.assertRaisesRegex(RuntimeError, 'resolved'):
+                        cli.cmd_sign(args)
+                self.assertEqual(picked, [dev.name, release.name])
             finally:
                 os.chdir(old)
 
@@ -160,7 +186,28 @@ class Workflow(unittest.TestCase):
 
 
 
-class ArtifactDownloads(unittest.TestCase):
+class ElxrCopies(unittest.TestCase):
+    def test_no_binaries_are_committed(self):
+        """Pasha and elxr-config are downloaded at image build (deps/artifacts.json); aictool is the customer's."""
+        found = sorted(p.relative_to(ROOT).as_posix() for g in ('*.whl', '*.tar.gz') for p in ROOT.rglob(g))
+        self.assertEqual(found, [])
+        self.assertFalse((ROOT / 'elxr/dist').exists())
+
+    def test_the_image_build_downloads_the_pinned_artifacts(self):
+        """The lock pins each file to a commit URL and a sha256; the Dockerfile fetches through it."""
+        import json
+        import re
+        lock = json.loads((ROOT / 'deps/artifacts.json').read_text())
+        release = (ROOT / 'RELEASE').read_text().strip()
+        self.assertEqual(lock['platform_release'], release)
+        self.assertEqual(sorted(a['filename'] for a in lock['artifacts']),
+                         ['elxr-config-1.1.0-elxr14.tar.gz', f'pasha-{release}-py3-none-any.whl'])
+        for a in lock['artifacts']:
+            self.assertRegex(a['url'], r'^https://.*/[0-9a-f]{40}/.*/' + re.escape(a['filename']) + '$')
+            self.assertRegex(a['sha256'], r'^[0-9a-f]{64}$')
+        self.assertIn('python3 /tmp/deps/fetch-artifacts.py --destination /tmp/dist --release "$(cat /etc/pib-release)"',
+                      (ROOT / 'Dockerfile').read_text())
+
     def test_hash_checked_downloads_and_corruption_rejection(self):
         import hashlib
         import io
@@ -186,88 +233,16 @@ class ArtifactDownloads(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'artifact release'):
                 downloads.fetch(manifest, root / 'mismatched', '3.0.1')
 
-    def test_upstream_inputs_use_one_full_commit(self):
-        import json
-        lock = json.loads((ROOT / 'deps/artifacts.json').read_text())
-        self.assertRegex(lock['upstream']['commit'], r'^[0-9a-f]{40}$')
-        self.assertEqual(lock['upstream']['paths'], ['configs', 'files', 'scripts'])
-        for artifact in lock['artifacts']:
-            self.assertIn('/' + lock['upstream']['commit'] + '/', artifact['url'])
-            self.assertRegex(artifact['sha256'], r'^[0-9a-f]{64}$')
-
-    def test_sbp_comes_from_the_pinned_commit_when_it_carries_it(self):
-        """fetch_sbp, the work of deps/fetch-artifacts.py --sbp: from a commit with sbp and its package
-        configs, just those two (and a SOURCE line naming the commit); from one with neither,
-        nothing; either one alone fails."""
-        module_spec = importlib.util.spec_from_file_location('fetch_artifacts', ROOT / 'deps/fetch-artifacts.py')
-        downloads = importlib.util.module_from_spec(module_spec)
-        module_spec.loader.exec_module(downloads)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            repo = root / 'swsoc-simaai-elxr-doc'
-            def git(*args):
-                return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True,
-                                      text=True).stdout.strip()
-            def commit(files):
-                for rel, text in files.items():
-                    (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-                    (repo / rel).write_text(text)
-                git('add', '-A')
-                git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'x')
-                return git('rev-parse', 'HEAD')
-            repo.mkdir()
-            git('init', '-q')
-            git('config', 'uploadpack.allowFilter', 'true')  # the fetch is blob-filtered, as from GitHub
-            board = commit({'RELEASE': '3.0.0\n', 'configs/images/image-palette-modalix.yaml': 'x\n',
-                            'files/f': 'f\n'})
-            half = commit({'pkgbuild/sbp/cli.py': '', 'pkgbuild/README.md': 'sbp\n'})
-            whole = commit({'configs/packages/packages.yaml': '', 'configs/packages/kernel/linux.yaml': 'k\n'})
-            git('rm', '-r', '-q', 'pkgbuild')
-            alone = commit({})  # the package configs without sbp
-            pin = lambda c: {'repository': repo.as_uri(), 'commit': c, 'paths': ['configs']}  # noqa: E731
-            # only the https check is skipped: the rest is the real sparse fetch of one commit
-            with patch.object(downloads, 'pinned', lambda s: (s['repository'], s['commit'])):
-                self.assertFalse(downloads.fetch_sbp(pin(board), root / 'none'))
-                self.assertFalse((root / 'none').exists())
-                with self.assertRaisesRegex(ValueError, 'carries only part of sbp: it has no configs/packages/packages.yaml'):
-                    downloads.fetch_sbp(pin(half), root / 'half')
-                self.assertFalse((root / 'half').exists())
-                with self.assertRaisesRegex(ValueError, 'carries only part of sbp: it has no pkgbuild/sbp/cli.py$'):
-                    downloads.fetch_sbp(pin(alone), root / 'alone')
-                self.assertFalse((root / 'alone').exists())
-                self.assertTrue(downloads.fetch_sbp(pin(whole), root / 'sbp-src'))
-                downloads.fetch_source(pin(whole), root / 'board')
-            tree = root / 'sbp-src'
-            self.assertEqual(sorted(str(f.relative_to(tree)) for f in tree.rglob('*') if f.is_file()),
-                             ['SOURCE', 'configs/packages/kernel/linux.yaml', 'configs/packages/packages.yaml',
-                              'pkgbuild/README.md', 'pkgbuild/sbp/cli.py'])
-            self.assertEqual((tree / 'SOURCE').read_text(), f'{repo.as_uri()} {whole}\n')
-            # the board inputs' configs/ holds configs/packages too: the Dockerfile leaves it out
-            self.assertTrue((root / 'board/configs/packages/packages.yaml').is_file())
-            for bad in ({'repository': 'http://example.invalid/x.git', 'commit': whole},
-                        {'repository': 'https://example.invalid/x.git', 'commit': whole[:12]}):
-                with self.assertRaisesRegex(ValueError, 'HTTPS repository and a full commit SHA'):
-                    downloads.fetch_sbp(bad, root / 'bad')
-
-    def test_fetch_artifacts_takes_one_mode_at_a_time(self):
-        """deps/fetch-artifacts.py takes --sbp DIR alone, or --destination, --release and --codename
-        together: a mix, an empty --sbp or a missing option stops before anything is fetched."""
-        for args, error in (
-                (['--sbp', '/nonexistent/sbp', '--release', '3.0.0'], '--sbp takes a directory and no other option'),
-                (['--sbp', ''], '--sbp takes a directory and no other option'),
-                (['--sbp', '', '--destination', '/nonexistent/d', '--release', '3.0.0', '--codename', 'agate'],
-                 '--sbp takes a directory and no other option'),
-                (['--destination', '/nonexistent/d', '--release', '3.0.0'], 'required: --codename (or --sbp DIR alone)'),
-                ([], 'required: --destination, --release, --codename (or --sbp DIR alone)')):
-            r = subprocess.run([sys.executable, str(ROOT / 'deps/fetch-artifacts.py'), *args],
-                               capture_output=True, text=True)
-            self.assertEqual(r.returncode, 2, (args, r.stderr))
-            self.assertIn(error, r.stderr, args)
-            self.assertEqual(r.stdout, '', 'nothing was fetched')
-
-    def test_no_wheels_or_binary_archives_in_builder_sources(self):
-        self.assertEqual(list(ROOT.rglob('*.whl')), [])
-        self.assertEqual(list(ROOT.rglob('*.tar.gz')), [])
+    def test_every_fetched_source_but_the_kernel_is_pinned_to_a_commit(self):
+        """pib package pins the kernel per run; the rest (U-Boot and ATF see the keys) build a fixed commit."""
+        import re
+        recipes = sorted(p for p in (ROOT / 'elxr/configs/packages').rglob('*.yaml')
+                         if re.search(r'^ +url: ', p.read_text(), re.M))
+        self.assertIn(ROOT / 'elxr/configs/packages/atf/atf.yaml', recipes)
+        self.assertIn(ROOT / 'elxr/configs/packages/u-boot/u-boot.yaml', recipes)
+        unpinned = [p.relative_to(ROOT).as_posix() for p in recipes
+                    if not re.search(r'^ +commit-id: [0-9a-f]{40} *$', p.read_text(), re.M)]
+        self.assertEqual(unpinned, ['elxr/configs/packages/kernel/linux.yaml'])
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Run inside the built container. Compose SDK code and fetched upstream inputs
-# in a temporary tree so regression tests neither refetch nor modify the checkout.
+# Run inside the built container. Compose SDK code and the image's copies of elxr/
+# in a temporary tree so regression tests do not modify the checkout.
 set -euo pipefail
 source_root="$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)"
 scratch="$(mktemp -d)"

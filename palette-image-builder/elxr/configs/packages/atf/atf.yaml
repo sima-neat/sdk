@@ -1,0 +1,17 @@
+---
+# Builds the source's debian/: fip.bin with OP-TEE (BL32) and U-Boot (BL33) from the
+# sysroot, signed with ROT_KEY. pib package sets ROT_KEY to the workspace's keys/rot-key.pem.
+name: "ARM Trusted Firmware for ${platform}"
+module: simaai.makedeb
+version: ${include:simaai-palette/version}
+options:
+  name: atf-${platform}
+  codename: ${include:simaai-palette/codename}
+  url: https://github.com/SiMa-ai/soc-simaai-atf.git
+  branch: master
+  # SiMa.AI Release 3.0. The build holds the ROT key: move this pin only after review.
+  commit-id: cfcfb42dc140d5b7ececa99136d8ecfc0d8fbcfc
+  env_extra:
+  - ROT_KEY=${oc.env:ROT_KEY}
+  debfiles:
+  - atf-${platform}

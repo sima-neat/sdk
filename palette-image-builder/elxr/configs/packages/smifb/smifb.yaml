@@ -1,0 +1,26 @@
+---
+name: "Installing SiliconMotion SM750/SM768 Graphics PCI-E DRM Driver for ${platform}"
+module: simaai.makedeb
+options:
+  name: smifb-${platform}
+  codename: ${include:simaai-palette/codename}
+  url: https://github.com/teddywlq/smifb4.0.git
+  branch: v4.6.0
+  commit-id: 3a2a5616157a22895a55a1c4cf0474a431e6fa58
+  patches:
+    - smifb/0001-fix-build-error-with-6.18.patch
+    - smifb/0002-do-not-probe-a-DDC-bus-whose-clock-line-is-stuck-low.patch
+  bdeps:
+    - linux-headers-6.18.3-${platform}:arm64
+  # debian/rules builds an out-of-tree module, so it needs the flavor and
+  # the kernel it builds against; makedeb exports env_extra into
+  # dpkg-buildpackage's environment.
+  env_extra:
+    - PLATFORM=${platform}
+    - KERNEL_RELEASE=6.18.3-${platform}
+    - KERNELDIR=$T/usr/src/linux-headers-6.18.3-${platform}
+  # Upstream carries no debian/ dir; side-load ours (smifb/debian).
+  fetch_append:
+    - rsync -a smifb/debian $S/
+  debfiles:
+    - smifb-${platform}

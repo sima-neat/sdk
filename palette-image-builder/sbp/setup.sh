@@ -86,7 +86,8 @@ grep -E '^(W|E|Err):' /tmp/pib-package-apt-update.log >&2 || true
 #   - A mirror /mirrors/<name>.git stands in for SiMa.ai's Bitbucket repository <name>.git
 #     (sima-ai; private, and the container has no credentials): every URL form sbp's configs use
 #     is rewritten into the mirrors directory, so a repository without a mirror fails at once,
-#     locally. GitHub URLs are never rewritten: what a GitHub URL names is what gets built.
+#     locally. Any mirror also stands in for the .git URL it was cloned from (remote.origin.url),
+#     such as a GitHub one; other GitHub URLs are fetched as named.
 #   - The user's kernel repository (PIB_KERNEL_SRC: the launcher mounts its git directory, a
 #     checkout's .git or a bare repository) stands in for the URL below, which pib package writes
 #     into the kernel's config (sbp clones only http, https and ssh URLs). It is not a real host
@@ -109,6 +110,10 @@ if [[ -n "${PIB_GIT_MIRRORS:-}" ]]; then
     shopt -s nullglob
     for mirror in "$PIB_GIT_MIRRORS"/*.git; do
         git config --system --add safe.directory "$mirror"
+        # git matches insteadOf as a prefix: an origin without .git would map <mirror>.git.git
+        if origin=$(git -C "$mirror" config remote.origin.url) && [[ $origin == *.git ]]; then
+            git config --system --add "url.${mirror}.insteadOf" "$origin"
+        fi
     done
     shopt -u nullglob
 fi

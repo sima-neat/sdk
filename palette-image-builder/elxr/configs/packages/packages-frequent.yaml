@@ -1,0 +1,9 @@
+---
+# The "frequent" group of packages.yaml, its only group: what sbp package builds by default.
+# This set: the kernel, its out-of-tree modules smifb and lttng-modules, U-Boot and ATF.
+# pib package (Palette SDK) builds them with -g all, which selects the same packages here.
+- ${package:kernel/linux.yaml,{platform:modalix}}
+- ${package:u-boot/u-boot.yaml,{platform:modalix}}
+- ${package:atf/atf.yaml,{platform:modalix}}
+- ${package:smifb/smifb.yaml,{platform:modalix}}
+- ${package:lttng-modules/lttng-modules.yaml,{platform:modalix}}
