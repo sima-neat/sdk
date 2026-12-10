@@ -1152,25 +1152,36 @@ def cmd_verify(a):
         if len(found) != 1:
             die(f"name the signed .swu to verify (out/ holds {len(found)})")
         a.swu = str(found[0])
-    if not a.ca:
-        a.ca = (cfg.get("signing") or {}).get("ca") or "keys/ca.crt"
-    if not a.manifest:
-        manifest = Path(a.swu).with_suffix(".manifest.json")
-        if manifest.is_file():
-            a.manifest = str(manifest)
+    default_ca, own_ca = (cfg.get("signing") or {}).get("ca") or "keys/ca.crt", a.ca
+    if not any(getattr(a, k, None) for k in ("ik", "rotpk", "fitk", "ca", "manifest")):
+        # no flags: the OTA chain; securepalette also the boot keys in keys/ (other images may keep SiMa.ai's U-Boot)
+        a.ca = default_ca
+        if cfg.get("base") == "securepalette":
+            a.ik, a.rotpk, a.fitk = "keys/troot-image.key", "keys/rot-key.pem", "keys/fit-signing.crt"
+            a.defaults = True
+    manifest = Path(a.swu).with_suffix(".manifest.json")
+    if a.ca and not a.manifest and manifest.is_file():
+        a.manifest = str(manifest)
     with tempfile.TemporaryDirectory() as t:
         d = Path(t)
         names = read_swu(a.swu, d)
+        check_keys(a, d)
+        if not a.ca and not a.manifest:
+            print(f"pib: {a.swu}: key checks passed; signature and artifacts not checked")
+            return
+        ca = a.ca or default_ca  # --manifest alone
+        if not Path(ca).is_file():
+            die(f"{ca} is missing" + ("" if own_ca else ": pass --ca or set signing.ca in image.yaml"))
         if names[1:2] != ["sw-description.sig"]:
             die("sw-description.sig must be the second member")
         r = subprocess.run(
             ["openssl", "cms", "-verify", "-binary", "-inform", "DER",
              "-in", d / "sw-description.sig", "-content", d / "sw-description",
-             "-CAfile", a.ca, "-no-CApath", "-no-CAstore", "-purpose", "any",
+             "-CAfile", ca, "-no-CApath", "-no-CAstore", "-purpose", "any",
              "-out", os.devnull],
             capture_output=True, text=True)
         if r.returncode:
-            die(f"signature does not verify against {a.ca}: "
+            die(f"signature does not verify against {ca}: "
                 f"{r.stderr.strip()}")
         text = (d / "sw-description").read_text()
         plain = strip_comments(text)
@@ -1200,7 +1211,172 @@ def cmd_verify(a):
                 die(f"the manifest describes version {mver}, the bundle is {ver[1]}")
             if not (d / "boot0.be").is_file() or sha256(d / "boot0.be") != want:
                 die("boot0.be does not match the manifest")
+        print(f"pib: OTA: sw-description is signed under {ca}")
     print(f"pib: {a.swu} OK ({len(arts)} artifacts verified)")
+
+
+def key_arg(a, k, name):
+    """The key file given for k; with no flags, a key missing from keys/ is reported, not checked."""
+    path = getattr(a, k, None)
+    if path and getattr(a, "defaults", False) and not Path(path).is_file():
+        print(f"pib: {name}: cannot validate, {path} is missing")
+        return None
+    return path
+
+
+def check_keys(a, d):
+    """IK, ROT and FIT, in boot order: the extracted bundle in d carries these keys."""
+    slot = boot = None
+    if ik := key_arg(a, "ik", "IK"):
+        if not (d / "boot0.be").is_file():
+            die("the bundle has no boot0.be")
+        if why := aic_missing():
+            if not getattr(a, "defaults", False):
+                die(f"--ik checks boot0.be with aictool: {why}")
+            print(f"pib: IK: cannot validate, {why}")
+        else:
+            lines, slot = boot0_rotpk((d / "boot0.be").read_bytes(), read_ik(ik), *aic_inputs())
+            print(f"pib: IK: boot0.be opens with {ik}: {lines} lines, every tag verified")
+    if getattr(a, "defaults", False) and is_encrypted(d, "boot.vfat.gz"):
+        for k, name in (("rotpk", "ROT"), ("fitk", "FIT")):
+            if getattr(a, k):
+                print(f"pib: {name}: cannot validate, boot.vfat.gz is encrypted")
+                setattr(a, k, None)
+    if rotpk := key_arg(a, "rotpk", "ROT"):
+        anchor, boot = rot_anchor(rotpk), boot_files(d)
+        if slot and slot != anchor:
+            die(f"boot0.be's ROTPK slot holds {slot}, not the ROTPK of {rotpk}")
+        check_fip_chain(boot["fip.bin"], anchor)
+        print(f"pib: ROT: fip.bin is signed with the ROT key of ROTPK {anchor}")
+    if fitk := key_arg(a, "fitk", "FIT"):
+        boot = boot or boot_files(d)
+        mod = fit_modulus(fitk)
+        keys = required_keys(fip_entry(boot["fip.bin"], BL33_UUID) or b"")
+        if mod not in keys:
+            die(f"the U-Boot in fip.bin does not require the key of {fitk}, so it would refuse a kernel signed with it")
+        fit_check(boot["fitImage"], {mod: keys[mod]})
+        print(f"pib: FIT: fitImage is signed with {fitk}")
+
+
+def is_encrypted(d, n):
+    """pib sign --encrypt marked member n in the sw-description extracted in d."""
+    desc = strip_comments((d / "sw-description").read_text())
+    return any(re.search(rf'filename\s*=\s*"{re.escape(n)}"', b) and re.search(r"\bencrypted\s*=\s*true", b)
+               for b in re.findall(r"\{[^{}]*\}", desc))
+
+
+def boot_files(d):
+    """fip.bin and fitImage from the bundle's boot partition, boot.vfat.gz extracted in d."""
+    img = d / "boot.vfat"
+    try:
+        with gzip.open(d / "boot.vfat.gz") as src, open(img, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    except (OSError, EOFError):
+        die("boot.vfat.gz is not plain gzip (an encrypted bundle?): check the bundle before pib sign --encrypt")
+    out = {}
+    for name in ("fip.bin", "fitImage"):
+        r = subprocess.run(["mcopy", "-i", img, f"::/{name}", d / name], capture_output=True, text=True)
+        if r.returncode:
+            die(f"boot.vfat holds no /{name}: {r.stderr.strip()}")
+        out[name] = (d / name).read_bytes()
+    return out
+
+
+def rot_anchor(arg):
+    """The ROTPK of --rotpk: 64 hex digits, or the sha256 of a ROT key's DER public key (private or public PEM)."""
+    if re.fullmatch(r"[0-9a-fA-F]{64}", arg):
+        return arg.lower()
+    for pub in ([], ["-pubin"]):
+        r = subprocess.run(["openssl", "pkey", "-in", arg, "-passin", "pass:", *pub, "-pubout", "-outform", "DER"],
+                           capture_output=True)
+        if not r.returncode and r.stdout:
+            return hashlib.sha256(r.stdout).hexdigest()
+    die(f"--rotpk {arg} is neither a ROTPK (64 hex digits) nor a readable ROT key")
+
+
+def fit_modulus(crt):
+    """The RSA modulus of the FIT signing certificate, as U-Boot's rsa,modulus holds it."""
+    r = subprocess.run(["openssl", "x509", "-in", crt, "-noout", "-modulus"], capture_output=True, text=True)
+    m = re.fullmatch(r"Modulus=([0-9A-F]+)\n?", r.stdout)
+    if r.returncode or not m:
+        die(f"--fitk {crt} is not a readable RSA certificate")
+    return bytes.fromhex(m[1])
+
+
+def read_ik(path):
+    try:
+        text = Path(path).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        die(f"--ik {path}: cannot read it")
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", text):
+        die(f"--ik {path} must hold one 128-bit key as 32 hex digits")
+    return bytes.fromhex(text)
+
+
+ROTPK_SLOT = b"RTPK\x01\x01\x20\x00"  # magic, version 1.1, hash length 32, reserved
+
+
+def aic_missing():
+    """Why aictool cannot run here, or None."""
+    if os.uname().machine != "x86_64":
+        return "aictool needs an x86-64 host"
+    unset = [v for v in ("PIB_AIC_LICENSE", "PIB_AICTOOL", *AIC_CFGS) if not os.environ.get(v)]
+    return f"set {', '.join(unset)}" if unset else None
+
+
+def aic_cfg(data, key):
+    """The number a checked aictool cfg sets key to."""
+    m = re.search(rb"^[^\S\n]*" + key.encode() + rb"[^\S\n]*=[^\S\n]*(0x[0-9a-fA-F]+|[0-9]+)\s*$", data, re.M)
+    if not m:
+        die(f"aictool's cfgs set no {key}")
+    return int(m[1], 0)
+
+
+def aic_runner(t, lic, tool, cfgs):
+    """aictool(cfg, plain, out, *extra) on the checked bytes, run in t with the keys in t/keys.cfg."""
+    a = t / "cfg"; a.mkdir()
+    for name, data in cfgs.items():
+        (a / name).write_bytes(data)
+    (t / "aictool").write_bytes(tool)  # the bytes checked, not the file, which may change
+    (t / "aic.lic").write_bytes(lic)
+    (t / "aictool").chmod(0o700)
+
+    def aictool(cfg, plain, out, *extra):
+        run([t / "aictool", "-f", a / "dss_semc_aic_hw.cfg", "-f", a / cfg, "-f", t / "keys.cfg",
+             "-f", t / "aic.lic", "-s", plain, "-o", out, "--format=binary-be", *extra])
+        return out.read_bytes()
+    return aictool
+
+
+def boot0_rotpk(be, key, lic, tool, cfgs):
+    """(lines, ROTPK in its slot) of an aictool boot0.be: aictool's keystream for its IV under the
+    image key opens it, and re-encrypting must give back boot0.be, every tag included."""
+    hw = cfgs["dss_semc_aic_hw.cfg"]
+    line, ivpos = aic_cfg(hw, "CLL"), aic_cfg(cfgs["dss_semc_aic_sw_app_0.cfg"], "IVapos")
+    step = line + aic_cfg(hw, "MAClen")
+    if len(be) <= (ivpos + 1) * step or len(be) % step:
+        die(f"boot0.be is {len(be)} bytes, not whole {step}-byte aictool lines")
+    n, iv = len(be) // step, be[ivpos * step:ivpos * step + 8]  # the IV line is in clear
+    data = b"".join(be[i * step:i * step + line] for i in range(n))
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        (t / "keys.cfg").write_text(f"IK = 0x{key.hex()}\n")
+        aictool = aic_runner(t, lic, tool, cfgs)
+        define = ("--define", f"IVa=0x{iv.hex()}")
+        (t / "zero.bin").write_bytes(bytes(n * line))
+        ks = aictool("dss_semc_aic_sw_app_0.cfg", t / "zero.bin", t / "zero.be", *define)
+        ks = b"".join(ks[i * step:i * step + line] for i in range(n))
+        plain = bytearray((int.from_bytes(data, "big") ^ int.from_bytes(ks, "big")).to_bytes(len(data), "big"))
+        plain[ivpos * line:(ivpos + 1) * line] = bytes(line)
+        (t / "boot0.bin").write_bytes(plain)
+        out = aictool("dss_semc_aic_sw_app_0.cfg", t / "boot0.bin", t / "boot0.be", *define)
+    bad = next((i for i in range(n) if out[i * step:(i + 1) * step] != be[i * step:(i + 1) * step]), None)
+    if bad is not None:
+        die(f"boot0.be line {bad} does not open with this image key: boot0 is encrypted with another one")
+    slots = [m.start() for m in re.finditer(re.escape(ROTPK_SLOT), plain)]
+    if len(slots) != 1:
+        die(f"boot0.be holds {len(slots)} ROTPK slots, not one")
+    return n, plain[slots[0] + 8:slots[0] + 40].hex()
 
 
 # ---- kernel FIT signature (securepalette) -----------------------------------
@@ -1625,8 +1801,7 @@ def check_secure_boot(root, dev):
 
 def rekey_inputs(ws, target):
     """(troot-<target>-pib deb, ROTPK, PKf, IK, aictool licence, aictool, {cfg name: bytes}): what
-    re-keying the secure tRoot needs. aictool and its cfgs are Synopsys's, under NDA: the customer's
-    files, their bytes checked here."""
+    re-keying the secure tRoot needs."""
     if os.uname().machine != "x86_64":
         die("re-keying the secure tRoot needs an x86-64 host (aictool is an x86 program); "
             "build with --dev to keep SiMa.ai's keys")
@@ -1642,6 +1817,12 @@ def rekey_inputs(ws, target):
     keys = [read_troot_key(ws / "keys" / n) for n in TROOT_KEYS]
     if keys[0].lower() == keys[1].lower():
         die("keys/troot-encryption.key and keys/troot-image.key are the same key: create your own with pib keys troot")
+    return debs[0], rotpk(rot), *keys, *aic_inputs()
+
+
+def aic_inputs():
+    """(aictool licence, aictool, {cfg name: bytes}): aictool and its cfgs are Synopsys's, under NDA:
+    the customer's files, their bytes checked here."""
     lic = os.environ.get("PIB_AIC_LICENSE")  # SiMa.ai provides it with aictool under NDA; host/pib mounts it
     if not lic:
         die("securepalette re-keys the tRoot with aictool, which needs its licence: set PIB_AIC_LICENSE "
@@ -1675,7 +1856,7 @@ def rekey_inputs(ws, target):
         cfgs[name] = KEY_LINE.sub(b"", Path(cfg).read_bytes())  # pib supplies PKf and IK (keys.cfg)
         if hashlib.sha256(cfgs[name]).hexdigest() != want:
             die(f"{var} {cfg} is not the {name} pib re-keys with (sha256 {want} without its PKf/IK lines)")
-    return debs[0], rotpk(rot), *keys, lic_data, data, cfgs
+    return lic_data, data, cfgs
 
 
 AICTOOL_SHA256 = "dec7f42766938b20cad9d4d97ae821617a44b8c38e63da77ac96c189af15d24b"  # UPSTREAM
@@ -1742,17 +1923,7 @@ def rekey_troot(root, ws, target):
             if len(data) > size:
                 die(f"/boot/{name} is {len(data)} bytes, more than the {size} boot0 holds")
         (t / "keys.cfg").write_text(f"PKf = 0x{pkf}\nIK = 0x{ik}\n")
-        a = t / "cfg"; a.mkdir()
-        for name, data in cfgs.items():  # the bytes checked, as for aictool
-            (a / name).write_bytes(data)
-        (t / "aictool").write_bytes(tool)  # the bytes checked, not the file, which may change
-        (t / "aic.lic").write_bytes(lic)
-        (t / "aictool").chmod(0o700)
-
-        def aictool(cfg, plain, out, *extra):
-            run([t / "aictool", "-f", a / "dss_semc_aic_hw.cfg", "-f", a / cfg, "-f", t / "keys.cfg",
-                 "-f", t / "aic.lic", "-s", plain, "-o", out, "--format=binary-be", *extra])
-            return out.read_bytes()
+        aictool = aic_runner(t, lic, tool, cfgs)
         made = {}
         for build in ("Debug", "Release"):
             plain = bytearray((src / build / "boot0.bin").read_bytes())
@@ -2066,6 +2237,10 @@ def parser():
     s.add_argument("--ca", metavar="CRT", help="default: signing.ca from image.yaml")
     s.add_argument("--manifest", metavar="JSON",
                    help="also check boot0.be against the build manifest")
+    s.add_argument("--ik", metavar="KEY", help="check boot0.be is encrypted with this tRoot image key")
+    s.add_argument("--rotpk", metavar="KEY", help="check fip.bin (and with --ik boot0's ROTPK slot) "
+                   "against this ROT key, its public key or its ROTPK")
+    s.add_argument("--fitk", metavar="CRT", help="check U-Boot requires this FIT key and fitImage is signed with it")
     s.set_defaults(fn=cmd_verify)
 
     s = sub.add_parser("clean", help="detach loop devices and volume groups "

@@ -71,7 +71,7 @@ pib build --sign
 | `pib sign-debs` / `pib verify-debs` | カスタム Debian パッケージの署名・確認 |
 | `pib build [--sign] [--supplier NAME]` | ビルド、および任意の署名・検証 |
 | `pib sign [FILE]` | バンドルに署名。既定は現在のプロジェクトバージョン |
-| `pib verify [FILE] [--ca CRT] [--manifest JSON]` | 署名とペイロードを検証。プロジェクト設定と隣接マニフェストを自動選択 |
+| `pib verify [FILE] [--ca CRT] [--manifest JSON] [--ik KEY] [--rotpk KEY] [--fitk CRT]` | 署名とペイロードを検証。プロジェクト設定と隣接マニフェストを自動選択。ブート鍵も確認（「署名」を参照） |
 | `pib diff --against MANIFEST` | 以前のビルドとのパッケージ差分 |
 | `pib clean [--yes]` | ビルドのループデバイスとボリュームグループの確認・削除 |
 
@@ -254,6 +254,8 @@ SWU_SIGNING_CERT=/path/to/public-signing.crt pib sign
 pib verify
 ```
 
+
+オプションなしの `pib verify` は、バンドルの署名を `signing.ca`（既定は `keys/ca.crt`）で検証し、その CA がなければ失敗します。`securepalette` では、`keys/` の鍵もブート順に確認します。boot0 が `troot-image.key` で開けること、`fip.bin` が `rot-key.pem` で署名されていること、U-Boot が `fitImage` に署名する `fit-signing.crt` を要求することです。`keys/` にない鍵は報告してスキップします。`--encrypt` で署名したバンドルの ROT と FIT の確認も同様です。boot0 の確認は aictool を実行するため、x86-64 ホストと再鍵設定で使う `PIB_AIC_*` ファイルが必要です。これらがない場合も報告してスキップし、`--ik` は失敗します。`--ik`、`--rotpk`、`--fitk` は指定した鍵だけを確認します。署名も確認するには `--ca` を追加してください。
 
 ランチャーはディレクトリ全体ではなく、選択した各ファイルを読み取り専用でマウントします。`pib build --sign` も同じ変数を受け付けます。より強い分離が必要なら、秘密鍵を別の署名マシンに置き、ビルドと署名を独立して実行します。CA 秘密鍵はリーフ証明書の発行・更新にだけ必要です。通常のビルドプロジェクトではなくオフラインで保管します。
 

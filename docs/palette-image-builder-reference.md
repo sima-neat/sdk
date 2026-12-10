@@ -92,7 +92,7 @@ The cache can contain your custom packages; keep it in your own user directory.
 | `pib sign-debs` / `pib verify-debs` | Sign/check local Debian packages |
 | `pib build [--sign] [--supplier NAME]` | Build, optionally sign and verify |
 | `pib sign [FILE]` | Sign a bundle; defaults to the current project version |
-| `pib verify [FILE] [--ca CRT] [--manifest JSON]` | Verify signature and payloads; infer project defaults and an adjacent manifest |
+| `pib verify [FILE] [--ca CRT] [--manifest JSON] [--ik KEY] [--rotpk KEY] [--fitk CRT]` | Verify signature and payloads; infer project defaults and an adjacent manifest; check the boot keys (see Signing) |
 | `pib diff --against MANIFEST` | Show package differences against a previous build |
 | `pib clean [--yes]` | Inspect/remove leftover build loop devices and volume groups |
 
@@ -374,6 +374,16 @@ SWU_SIGNING_KEY=/path/to/private-signing.key \
 SWU_SIGNING_CERT=/path/to/public-signing.crt pib sign
 pib verify
 ```
+
+With no options, `pib verify` checks the bundle's signature against `signing.ca`
+(default `keys/ca.crt`) and fails if that CA is missing. For `securepalette` it also
+checks, in boot order, the keys in `keys/`: boot0 opens with `troot-image.key`,
+`fip.bin` is signed with `rot-key.pem`, and U-Boot requires `fit-signing.crt`, which
+signs `fitImage`. A key missing from `keys/` is reported and skipped, and so are
+the ROT and FIT checks on a bundle signed with `--encrypt`. The boot0 check runs
+aictool, so it needs an x86-64 host and the `PIB_AIC_*` files the re-key uses;
+without them it is reported and skipped too, and `--ik` fails. `--ik`, `--rotpk`
+and `--fitk` check only the keys named; add `--ca` to check the signature too.
 
 The launcher mounts each selected external file read-only, rather than mounting
 its whole directory. `pib build --sign` also accepts these variables. For stronger

@@ -71,7 +71,7 @@ pib build --sign
 | `pib sign-debs` / `pib verify-debs` | 簽署／檢查自訂 Debian 套件 |
 | `pib build [--sign] [--supplier NAME]` | 建置，並可選擇簽署與驗證 |
 | `pib sign [FILE]` | 簽署套件；預設使用目前專案版本 |
-| `pib verify [FILE] [--ca CRT] [--manifest JSON]` | 驗證簽章與承載內容，自動選用專案預設值與相鄰資訊清單 |
+| `pib verify [FILE] [--ca CRT] [--manifest JSON] [--ik KEY] [--rotpk KEY] [--fitk CRT]` | 驗證簽章與承載內容，自動選用專案預設值與相鄰資訊清單；檢查開機金鑰（見〈簽署〉） |
 | `pib diff --against MANIFEST` | 顯示與先前建置的套件差異 |
 | `pib clean [--yes]` | 檢查／移除殘留建置迴路裝置與磁碟區群組 |
 
@@ -255,6 +255,7 @@ pib verify
 ```
 
 
+不加選項時，`pib verify` 會以 `signing.ca`（預設 `keys/ca.crt`）檢查更新套件的簽章，該 CA 不存在時即失敗。對於 `securepalette`，它也會依開機順序檢查 `keys/` 中的金鑰：boot0 以 `troot-image.key` 解開，`fip.bin` 以 `rot-key.pem` 簽署，U-Boot 要求簽署 `fitImage` 的 `fit-signing.crt`。`keys/` 中缺少的金鑰會被回報並略過；以 `--encrypt` 簽署的更新套件也會回報並略過 ROT 與 FIT 檢查。boot0 檢查會執行 aictool，因此需要 x86-64 主機及重新加密金鑰所用的 `PIB_AIC_*` 檔案；缺少時也會回報並略過，而 `--ik` 會失敗。`--ik`、`--rotpk` 與 `--fitk` 只檢查所指定的金鑰；加上 `--ca` 也會檢查簽章。
 啟動器只會唯讀掛載各選定檔案，不會掛載整個目錄。`pib build --sign` 也接受這些變數。若要加強分離，可將簽署私密金鑰保留在獨立簽署電腦，分別執行建置與簽署。CA 私密金鑰只用於發行／更新終端憑證，請離線保管，不要放在日常建置專案內。
 
 若要更新產生的終端憑證，暫時將 `ca.key` 放回 `keys/`，使用與初次設定相同的演算法執行 `pib keys renew --cn 'My Company Development'`，再把 CA 金鑰移回離線儲存。終端憑證有效期為 825 天。

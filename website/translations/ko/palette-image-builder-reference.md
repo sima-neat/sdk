@@ -71,7 +71,7 @@ pib build --sign
 | `pib sign-debs` / `pib verify-debs` | 사용자 지정 Debian 패키지 서명/검사 |
 | `pib build [--sign] [--supplier NAME]` | 빌드하고 선택적으로 서명 및 검증 |
 | `pib sign [FILE]` | 번들 서명. 기본값은 현재 프로젝트 버전 |
-| `pib verify [FILE] [--ca CRT] [--manifest JSON]` | 서명 및 페이로드 검증. 프로젝트 기본값과 인접 매니페스트 자동 선택 |
+| `pib verify [FILE] [--ca CRT] [--manifest JSON] [--ik KEY] [--rotpk KEY] [--fitk CRT]` | 서명 및 페이로드 검증. 프로젝트 기본값과 인접 매니페스트 자동 선택. 부트 키 검사(서명 참조) |
 | `pib diff --against MANIFEST` | 이전 빌드와 패키지 차이 확인 |
 | `pib clean [--yes]` | 남은 빌드 루프 장치와 볼륨 그룹 검사/제거 |
 
@@ -254,6 +254,7 @@ pib verify
 ```
 
 
+옵션 없이 실행하면 `pib verify`는 번들 서명을 `signing.ca`(기본값 `keys/ca.crt`)로 검사하며, 이 CA가 없으면 실패합니다. `securepalette`에서는 `keys/`의 키도 부팅 순서대로 검사합니다. boot0은 `troot-image.key`로 열리고, `fip.bin`은 `rot-key.pem`으로 서명되어 있으며, U-Boot는 `fitImage`에 서명하는 `fit-signing.crt`를 요구합니다. `keys/`에 없는 키는 보고 후 건너뛰며, `--encrypt`로 서명된 번들의 ROT 및 FIT 검사도 건너뜁니다. boot0 검사는 aictool을 실행하므로 x86-64 호스트와 재키잉에 쓰는 `PIB_AIC_*` 파일이 필요합니다. 없으면 이 검사도 보고 후 건너뛰며, `--ik`는 실패합니다. `--ik`, `--rotpk`, `--fitk`는 지정한 키만 검사합니다. 서명도 검사하려면 `--ca`를 추가하세요.
 런처는 전체 디렉터리 대신 선택한 각 파일만 읽기 전용으로 마운트합니다. `pib build --sign`도 같은 변수를 지원합니다. 더 강한 분리가 필요하면 개인 키를 별도 서명 컴퓨터에 보관하고 빌드와 서명을 따로 실행하세요. CA 개인 키는 리프 인증서 발급/갱신에만 필요하므로 일상 빌드 프로젝트가 아닌 오프라인에 보관합니다.
 
 생성한 리프 인증서를 갱신하려면 `ca.key`를 일시적으로 `keys/`에 복원하고 초기 설정과 같은 알고리즘으로 `pib keys renew --cn 'My Company Development'`를 실행한 뒤 CA 키를 다시 오프라인으로 옮깁니다. 리프 인증서 유효 기간은 825일입니다.

@@ -132,6 +132,154 @@ with tempfile.TemporaryDirectory() as t:
 
 # cmd_verify --manifest error paths need a bundle; covered in the container run.
 
+# pib verify --ik/--rotpk/--fitk helpers
+# a stand-in aictool: GCM per line under IK with a test nonce, the IVapos line in clear; cfgs not the real ones
+AIC_STUB = (b"#!/usr/bin/python3\nimport hashlib, re, sys\n"
+            b"from cryptography.hazmat.primitives.ciphers.aead import AESGCM\n"
+            b"a = sys.argv[1:]; cfg = ''.join(open(a[i + 1]).read() for i, x in enumerate(a) if x == '-f')\n"
+            b"v = lambda k: re.search(k + r'\\s*=\\s*(\\w+)', cfg)[1]\n"
+            b"line, tag, ivpos, ik = int(v('CLL')), int(v('MAClen')), int(v('IVapos')), bytes.fromhex(v('IK')[2:])\n"
+            b"iv = bytes.fromhex(a[a.index('--define') + 1].split('=0x')[1]); src = open(a[a.index('-s') + 1], 'rb').read()\n"
+            b"open(a[a.index('-o') + 1], 'wb').write(b''.join(iv.ljust(line + tag, b'\\xee') if n == ivpos else AESGCM(ik).encrypt(\n"
+            b"    hashlib.sha256(iv + n.to_bytes(4, 'big')).digest()[:12], src[n * line:(n + 1) * line], None)\n"
+            b"    for n in range(len(src) // line)))\n")
+AIC = (b"licensekey = 0ab", AIC_STUB, {"dss_semc_aic_hw.cfg": b"CLL     = 32\nMAClen  = 16\n",
+                                      "dss_semc_aic_sw.cfg": b"Region = 2\n", "dss_semc_aic_sw_app_0.cfg": b"IVapos  = 3\n"})
+def aic(plain, key, iv=bytes(range(1, 9))):
+    """plain as the stand-in aictool encrypts it."""
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t); (t / "keys.cfg").write_text(f"IK = 0x{key.hex()}\n"); (t / "p").write_bytes(plain)
+        return c.aic_runner(t, *AIC)("dss_semc_aic_sw_app_0.cfg", t / "p", t / "o", "--define", f"IVa=0x{iv.hex()}")
+K, H = bytes(range(16)), bytes(range(32))
+plain = bytearray(32 * 12); plain[200:240] = c.ROTPK_SLOT + H
+be = aic(plain, K)
+assert c.boot0_rotpk(be, K, *AIC) == (12, H.hex())
+assert "line 0 does not open" in dies(c.boot0_rotpk, be, bytes(16), *AIC)
+assert "line 5 does not open" in dies(c.boot0_rotpk, be[:250] + bytes([be[250] ^ 1]) + be[251:], K, *AIC)
+for b in (b"", be[:48 * 4], be[:-1]):  # empty, up to the IV line, a cut line
+    assert "not whole 48-byte aictool lines" in dies(c.boot0_rotpk, b, K, *AIC)
+assert "holds 0 ROTPK slots" in dies(c.boot0_rotpk, aic(bytes(32 * 12), K), K, *AIC)
+plain[20:28] = c.ROTPK_SLOT
+assert "holds 2 ROTPK slots" in dies(c.boot0_rotpk, aic(plain, K), K, *AIC)
+assert "aictool's cfgs set no CLL" in dies(c.boot0_rotpk, be, K, AIC[0], AIC[1], {**AIC[2], "dss_semc_aic_hw.cfg": b"MAClen = 16\n"})
+assert c.aic_cfg(b"# CLL = 9\n  CLL=0x40 \r\n", "CLL") == 64
+real_uname = os.uname  # --ik needs aictool: x86-64 and every PIB_AIC_* input, else a plain verify reports it
+os.uname = lambda: argparse.Namespace(machine="aarch64")
+assert c.aic_missing() == "aictool needs an x86-64 host"
+os.uname = lambda: argparse.Namespace(machine="x86_64")
+assert c.aic_missing() == "set PIB_AIC_LICENSE, PIB_AICTOOL, " + ", ".join(c.AIC_CFGS)
+with tempfile.TemporaryDirectory() as t:
+    t = Path(t); (t / "boot0.be").write_bytes(be); (t / "sw-description").write_text("{}"); (t / "ik").write_text(K.hex())
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        c.check_keys(argparse.Namespace(ik=str(t / "ik"), rotpk=None, fitk=None, defaults=True), t)
+    assert out.getvalue() == "pib: IK: cannot validate, set PIB_AIC_LICENSE, PIB_AICTOOL, " + ", ".join(c.AIC_CFGS) + "\n"
+    assert "--ik checks boot0.be with aictool: set PIB_AIC_LICENSE" in dies(
+        c.check_keys, argparse.Namespace(ik=str(t / "ik"), rotpk=None, fitk=None), t)
+with tempfile.TemporaryDirectory() as t:
+    t = Path(t)
+    real_aic = c.AIC_LICENSE_SHA256, c.AICTOOL_SHA256, c.AIC_CFGS  # verify below runs the stand-in aictool
+    c.AIC_LICENSE_SHA256, c.AICTOOL_SHA256 = (hashlib.sha256(x).hexdigest() for x in AIC[:2])
+    c.AIC_CFGS = {v: (n, hashlib.sha256(AIC[2][n]).hexdigest()) for v, (n, _) in real_aic[2].items()}
+    for v, n, data in (("PIB_AIC_LICENSE", "aic.lic", AIC[0]), ("PIB_AICTOOL", "aictool", AIC[1]),
+                       *((v, n, AIC[2][n]) for v, (n, _) in c.AIC_CFGS.items())):
+        (t / n).write_bytes(data); os.environ[v] = str(t / n)
+    for name, text in (("ok", "0F" * 16 + "\n"), ("short", "0f" * 15), ("long", "0f" * 17), ("nothex", "zz" * 16), ("empty", "")):
+        (t / name).write_text(text)
+    assert c.read_ik(t / "ok") == bytes([15] * 16)
+    for name in ("short", "long", "nothex", "empty"):
+        assert "must hold one 128-bit key" in dies(c.read_ik, t / name), name
+    assert "cannot read it" in dies(c.read_ik, t / "absent")
+    subprocess.run(["openssl", "ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", t / "rot.pem"], check=True)
+    subprocess.run(["openssl", "pkey", "-in", t / "rot.pem", "-pubout", "-out", t / "pub.pem"], check=True)
+    der = subprocess.run(["openssl", "pkey", "-in", t / "rot.pem", "-pubout", "-outform", "DER"], capture_output=True, check=True).stdout
+    want = hashlib.sha256(der).hexdigest()
+    assert c.rot_anchor(str(t / "rot.pem")) == c.rot_anchor(str(t / "pub.pem")) == c.rot_anchor(want.upper()) == want
+    for bad in (want[:-1], str(t / "ok"), str(t / "absent")):
+        assert "neither a ROTPK" in dies(c.rot_anchor, bad), bad
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", t / "f.key",
+                    "-out", t / "f.crt", "-subj", "/CN=f", "-days", "1"], check=True, capture_output=True)
+    mod = subprocess.run(["openssl", "rsa", "-in", t / "f.key", "-noout", "-modulus"], capture_output=True, text=True).stdout
+    assert c.fit_modulus(str(t / "f.crt")) == bytes.fromhex(mod.split("=")[1])
+    for bad in ("rot.pem", "ok", "absent"):  # an EC key, not a certificate, no file
+        assert "not a readable RSA certificate" in dies(c.fit_modulus, str(t / bad)), bad
+    # key flags alone check only those keys: an unsigned bundle passes --ik, fails with --ca
+    (t / "b").mkdir()
+    for n, data in (("sw-description", b"x"), ("sw-description.sig", b"junk"), ("boot0.be", be)):
+        (t / "b" / n).write_bytes(data)
+    with open(t / "u.swu", "wb") as f:
+        subprocess.run(["cpio", "-o", "-H", "newc", "--quiet"], input=b"sw-description\nsw-description.sig\nboot0.be\n",
+                       stdout=f, cwd=t / "b", check=True)
+    (t / "ik").write_text(K.hex())
+    (t / "wrong").write_text(bytes(16).hex())
+    def keys_only(**k):
+        c.cmd_verify(argparse.Namespace(**{"swu": str(t / "u.swu"), "ca": None, "manifest": None,
+                                           "ik": None, "rotpk": None, "fitk": None, **k}))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        keys_only(ik=str(t / "ik"))
+    assert "pib: IK: boot0.be opens" in out.getvalue() and "key checks passed; signature and artifacts not checked" in out.getvalue()
+    assert " OK" not in out.getvalue(), out.getvalue()
+    assert dies(keys_only, ca=str(t / "absent.crt")) == f"pib: {t / 'absent.crt'} is missing", "no hint to pass --ca"
+    assert "pib: ROT:" not in out.getvalue() and "cannot validate" not in out.getvalue(), out.getvalue()
+    assert "line 0 does not open" in dies(keys_only, ik=str(t / "wrong"))
+    assert "does not verify against" in dies(keys_only, ik=str(t / "ik"), ca=str(t / "f.crt"))
+    assert "boot.vfat.gz is not plain gzip" in dies(keys_only, rotpk=want)
+    # no flags: the OTA chain must verify; securepalette also checks keys/ in boot order, skipping a missing key
+    (t / "ws/keys").mkdir(parents=True)
+    cwd = os.getcwd(); os.chdir(t / "ws")
+    try:
+        def plain(swu="u.swu"):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                try:
+                    c.cmd_verify(argparse.Namespace(swu=str(t / swu), ca=None, manifest=None))
+                except SystemExit as e:
+                    return out.getvalue().splitlines() + [f"DIE {e.code}"]
+            return out.getvalue().splitlines()
+        assert plain() == ["DIE pib: keys/ca.crt is missing: pass --ca or set signing.ca in image.yaml"]
+        shutil.copy(t / "wrong", "keys/troot-image.key"); shutil.copy(t / "f.crt", "keys/fit-signing.crt")
+        shutil.copy(t / "f.crt", "keys/ca.crt")
+        got = plain()  # minimal/palette may keep SiMa.ai's U-Boot: its keys/ are not checked
+        assert len(got) == 1 and got[0].startswith("DIE pib: signature does not verify against keys/ca.crt"), got
+        Path("image.yaml").write_text("base: securepalette\n")
+        for f in ("troot-image.key", "fit-signing.crt", "ca.crt"):
+            os.remove(f"keys/{f}")
+        assert plain() == ["pib: IK: cannot validate, keys/troot-image.key is missing",
+                           "pib: ROT: cannot validate, keys/rot-key.pem is missing",
+                           "pib: FIT: cannot validate, keys/fit-signing.crt is missing",
+                           "DIE pib: keys/ca.crt is missing: pass --ca or set signing.ca in image.yaml"]
+        shutil.copy(t / "ik", "keys/troot-image.key")
+        got = plain()
+        assert got[0].startswith("pib: IK: boot0.be opens with keys/troot-image.key: 12 lines") and len(got) == 4, got
+        shutil.copy(t / "wrong", "keys/troot-image.key")
+        got = plain(); assert got[-1].startswith("DIE ") and "line 0 does not open" in got[-1], got
+        shutil.copy(t / "ik", "keys/troot-image.key"); shutil.copy(t / "f.crt", "keys/ca.crt")
+        assert plain()[-1].startswith("DIE pib: signature does not verify against keys/ca.crt")  # a key present is checked
+        # an encrypted boot partition: ROT and FIT reported, the signature still checked
+        # marked in sw-description, even when the ciphertext starts like gzip
+        (t / "b/boot.vfat.gz").write_bytes(b"\x1f\x8b" + bytes(30))
+        (t / "b/sw-description").write_text('images: ({ filename = "boot.vfat.gz"; encrypted = true; });')
+        with open(t / "e.swu", "wb") as f:
+            subprocess.run(["cpio", "-o", "-H", "newc", "--quiet"], input=b"sw-description\nsw-description.sig\nboot0.be\nboot.vfat.gz\n",
+                           stdout=f, cwd=t / "b", check=True)
+        shutil.copy(t / "rot.pem", "keys/rot-key.pem"); shutil.copy(t / "f.crt", "keys/fit-signing.crt")
+        got = plain("e.swu")
+        assert got[1:3] == ["pib: ROT: cannot validate, boot.vfat.gz is encrypted",
+                            "pib: FIT: cannot validate, boot.vfat.gz is encrypted"] and len(got) == 4 \
+            and got[3].startswith("DIE pib: signature does not verify against keys/ca.crt"), got
+        (t / "b/sw-description").write_text('images: ({ filename = "boot.vfat.gz"; });')  # unmarked: ROT is checked
+        with open(t / "e.swu", "wb") as f:
+            subprocess.run(["cpio", "-o", "-H", "newc", "--quiet"], input=b"sw-description\nsw-description.sig\nboot0.be\nboot.vfat.gz\n",
+                           stdout=f, cwd=t / "b", check=True)
+        got = plain("e.swu"); assert len(got) == 2 and "boot.vfat.gz is not plain gzip" in got[1], got
+    finally:
+        os.chdir(cwd)
+        c.AIC_LICENSE_SHA256, c.AICTOOL_SHA256, c.AIC_CFGS = real_aic
+        for v in ("PIB_AIC_LICENSE", "PIB_AICTOOL", *c.AIC_CFGS):
+            os.environ.pop(v)
+        os.uname = real_uname
+
 # chown(): a file already owned by PIB_UID/GID is left alone, so its setuid bit survives
 with tempfile.TemporaryDirectory() as d:
     f = Path(d) / "helper"; f.write_text("x"); f.chmod(0o4755)
@@ -986,6 +1134,11 @@ with tempfile.TemporaryDirectory() as t:
     for v in c.AIC_CFGS:
         assert f"{t}/{v}:/keys/{v}:ro" in args and f"{v}=/keys/{v}" in args, args
     assert "secret" not in r.stdout and not any(a.startswith(f"{t}/keys:") for a in args), "only the file is mounted"
+    r = subprocess.run([str(ROOT / "host/pib"), "verify"], cwd=t,  # verify runs aictool too, without the credentials
+                       env={**os.environ, "PATH": f"{t}/bin:{os.environ['PATH']}", "PIB_CREDENTIALS": str(t / "keys/cred.txt"),
+                            "PIB_AICTOOL": str(t / "aictool")}, capture_output=True, text=True)
+    args = r.stdout.split("\n")
+    assert f"{t}/aictool:/keys/PIB_AICTOOL:ro" in args and not any("PIB_CREDENTIALS" in a for a in args), args
     # RELEASE is the one place the release is set: one <major>.<minor>.<patch> line
     rel = (ROOT / "RELEASE").read_text()
     assert re.fullmatch(r"\d+\.\d+\.\d+\n", rel), rel
