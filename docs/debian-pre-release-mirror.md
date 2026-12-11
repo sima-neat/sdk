@@ -394,8 +394,9 @@ When a newly mirrored image contains `manifestChanges.txt`, the workflow writes
 the normalized evidence, a bounded Slack overview, and a self-contained HTML
 report. The notification posts the overview and uploads the HTML report in its
 thread using Slack's external upload API. The Slack app therefore needs both
-`chat:write` and `files:write`. Report generation is fail-open: source, Jenkins,
-or Codex failures do not suppress the base mirror notification.
+`chat:write` and `files:write`. A report-generation failure fails the workflow
+visibly. The independent base mirror notification still runs. Missing source,
+Jenkins, or Codex evidence is identified in generated reports.
 
 When Codex CLI is available, its structured analysis adds an evidence-based
 release risk assessment, affected functional areas, concrete QA scenarios, and
@@ -404,7 +405,8 @@ points; the complete guidance remains in the HTML report. Missing source evidenc
 must be reported as uncertainty rather than inferred behavior.
 
 The runner needs a Bitbucket-authorized SSH identity; HTTPS repository URLs from
-the manifest are converted to Bitbucket SSH clone URLs, and the workflow loads
+the manifest are normalized to `https://bitbucket.org` for report links and
+converted to `ssh://git@ssh.bitbucket.org/...` for Git operations. The workflow loads
 Bitbucket Cloud's published host keys into an isolated known-hosts file. Jenkins
 build-number provenance additionally requires `JENKINS_USERNAME` (or the legacy
 `JENKINS_USER`) as a GitHub variable or secret, plus the `JENKINS_API_TOKEN`
