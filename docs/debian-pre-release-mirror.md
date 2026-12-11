@@ -404,7 +404,11 @@ guidance for SDK consumers. The Slack overview carries only the highest-value
 points; the complete guidance remains in the HTML report. Missing source evidence
 must be reported as uncertainty rather than inferred behavior.
 
-The runner needs a Bitbucket-authorized SSH identity; HTTPS repository URLs from
+The runner needs a Bitbucket-authorized SSH identity, either provisioned on the
+runner or supplied through the `BITBUCKET_SSH_PRIVATE_KEY` repository secret.
+Use a dedicated CI key with read access to the manifest repositories. A supplied
+key is written to an owner-only temporary file and removed after generation.
+HTTPS repository URLs from
 the manifest are normalized to `https://bitbucket.org` for report links and
 converted to `ssh://git@ssh.bitbucket.org/...` for Git operations. The workflow loads
 Bitbucket Cloud's published host keys into an isolated known-hosts file. Jenkins

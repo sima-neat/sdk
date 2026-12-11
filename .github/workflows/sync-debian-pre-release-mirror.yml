@@ -201,6 +201,7 @@ jobs:
           GIT_TERMINAL_PROMPT: "0"
           JENKINS_USER: ${{ secrets.JENKINS_USERNAME || vars.JENKINS_USERNAME || secrets.JENKINS_USER || vars.JENKINS_USER }}
           JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
+          BITBUCKET_SSH_PRIVATE_KEY: ${{ secrets.BITBUCKET_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           bitbucket_known_hosts="${RUNNER_TEMP}/bitbucket-known-hosts"
@@ -209,6 +210,14 @@ jobs:
             --output "${bitbucket_known_hosts}"
           chmod 0600 "${bitbucket_known_hosts}"
           export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${bitbucket_known_hosts}"
+          if [[ -n "${BITBUCKET_SSH_PRIVATE_KEY}" ]]; then
+            bitbucket_key="$(mktemp "${RUNNER_TEMP}/bitbucket-report-key.XXXXXX")"
+            chmod 0600 "${bitbucket_key}"
+            printf '%s\n' "${BITBUCKET_SSH_PRIVATE_KEY}" > "${bitbucket_key}"
+            trap 'python3 -c "from pathlib import Path; import sys; Path(sys.argv[1]).unlink(missing_ok=True)" "${bitbucket_key}"' EXIT
+            export GIT_SSH_COMMAND="${GIT_SSH_COMMAND} -o IdentitiesOnly=yes -i ${bitbucket_key}"
+          fi
+          unset BITBUCKET_SSH_PRIVATE_KEY
           arguments=(
             --output-dir "${DEBIAN_MIRROR_WORK_ROOT}/version-notifications/image-change-reports"
             --evidence-dir out/daily-platform-images/change-reports

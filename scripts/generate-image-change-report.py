@@ -483,7 +483,7 @@ def collect_section(change: ManifestChange, cache_root: Path, jenkins: Jenkins,
                 if after_build else after_hash
             )
         except (OSError, subprocess.SubprocessError, urllib.error.URLError, RuntimeError) as error:
-            resolution_note = f"Jenkins provenance could not be read: {type(error).__name__}."
+            resolution_note = f"Jenkins provenance could not be read: {type(error).__name__}: {error}"
 
     section: dict[str, Any] = {
         "key": change.key,

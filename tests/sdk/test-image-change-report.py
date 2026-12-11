@@ -376,7 +376,8 @@ def test_jenkins_timeout_degrades_to_unavailable_provenance(tmp_path):
     )
 
     assert section["comparison"]["relationship"] == "unavailable"
-    assert section["resolution_note"] == "Jenkins provenance could not be read: TimeoutExpired."
+    assert "Jenkins provenance could not be read: TimeoutExpired" in section["resolution_note"]
+    assert "timed out after 70 seconds" in section["resolution_note"]
 
 
 def test_ordinary_debian_revision_does_not_query_jenkins(tmp_path):
