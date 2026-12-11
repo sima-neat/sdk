@@ -292,7 +292,7 @@ def repository_name(repository_url: str | None) -> str | None:
 def clone_url(repository_url: str) -> str:
     normalized = normalize_repository_url(repository_url)
     path = urllib.parse.urlparse(normalized).path.strip("/")
-    return f"ssh://git@bitbucket.org/{path}.git"
+    return f"ssh://git@ssh.bitbucket.org/{path}.git"
 
 
 def ensure_repository(cache_root: Path, repository_url: str) -> Path:

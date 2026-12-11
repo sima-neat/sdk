@@ -47,7 +47,7 @@ def test_manifest_repository_url_drives_repository_identity_and_clone_transport(
     url = "https://bitbucket.org/sima-ai/cvu-sw.git"
     assert report.normalize_repository_url(url) == "https://bitbucket.org/sima-ai/cvu-sw"
     assert report.repository_name(url) == "sima-ai/cvu-sw"
-    assert report.clone_url(url) == "ssh://git@bitbucket.org/sima-ai/cvu-sw.git"
+    assert report.clone_url(url) == "ssh://git@ssh.bitbucket.org/sima-ai/cvu-sw.git"
 
 
 def test_manifest_ssh_hostname_is_normalized_before_repository_access():
@@ -58,7 +58,7 @@ def test_manifest_ssh_hostname_is_normalized_before_repository_access():
     url = changes[0].repository_url
     assert url == "https://bitbucket.org/sima-ai/cvu-sw"
     assert report.repository_name(url) == "sima-ai/cvu-sw"
-    assert report.clone_url(url) == "ssh://git@bitbucket.org/sima-ai/cvu-sw.git"
+    assert report.clone_url(url) == "ssh://git@ssh.bitbucket.org/sima-ai/cvu-sw.git"
 
 
 def test_repository_alias_does_not_accept_untrusted_urls():
@@ -212,6 +212,7 @@ def test_new_repository_cache_fetches_remote_tracking_refs(monkeypatch, tmp_path
     )
 
     assert commands[0][:4] == ["git", "clone", "--bare", "--filter=blob:none"]
+    assert commands[0][-2] == "ssh://git@ssh.bitbucket.org/sima-ai/swsoc-elxr.git"
     assert commands[1] == (
         repository, "fetch", "--prune", "--no-tags", "origin",
         "+refs/heads/*:refs/remotes/origin/*",
