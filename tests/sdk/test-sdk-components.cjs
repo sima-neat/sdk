@@ -144,11 +144,17 @@ test('setup resolves weekly and preparation image metadata against the older pub
   const remote = structuredClone(fixture);
   remote.revision--;
   remote.sdks['3.0.0'].sdk_releases = remote.sdks['3.0.0'].sdk_releases.filter(x => x !== '3.1.0');
+  // The image build passes the platform the manifest selects; derive it the same way.
+  const expected = spawnSync('python3', [path.resolve(__dirname, 'fake-resolve-sysroot.py'),
+    '--manifest', manifest, '--receipt', '/dev/null', '--expect'], {encoding: 'utf8'});
+  assert.equal(expected.status, 0, expected.stderr);
+  const [channel, platformVersion] = expected.stdout.trim().split(' ');
   for (const ref of ['v3.1.0_weekly_B3120', '3.1.0-prep-d716c3ad']) {
     const releaseFile = path.join(root, 'sdk-release');
     const writer = spawnSync('bash', [path.resolve(__dirname, '../../scripts/write-sdk-release.sh')], {
       encoding: 'utf8', env: {...process.env, SDK_RELEASE_FILE: releaseFile, SDK_DEPS_MANIFEST: manifest,
         SDK_RELEASE_REF: ref, SDK_GIT_BRANCH: '3.1.0-prep', SDK_GIT_HASH: 'd716c3ad',
+        BASE_SDK_VERSION: platformVersion, SDK_APT_CHANNEL: channel,
         NEAT_CORE_STATUS_FILE: path.join(root, 'no-core-status')},
     });
     assert.equal(writer.status, 0, writer.stderr);

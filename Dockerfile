@@ -35,8 +35,9 @@ RUN --mount=type=cache,id=sima-sdk-gcc16-v1,target=/var/cache/sima-sdk-gcc16,sha
 FROM ${SDK_BASE_IMAGE} AS sdk-platform
 
 ARG SDK_PKG_LIST
-ARG BASE_SDK_VERSION=3.1.0~git202612020244.3e3b68e-3120
-ARG SDK_APT_CHANNEL=daily
+# No defaults: build.sh and the workflow resolve both from deps/manifest.json.
+ARG BASE_SDK_VERSION
+ARG SDK_APT_CHANNEL
 ARG REQUESTED_PRE_RELEASE_BASE=
 ARG MINIMAL_IMAGE=0
 ARG NEAT_BRANCH=main
@@ -199,7 +200,9 @@ COPY scripts/resolve-platform-config.sh /usr/local/bin/resolve-platform-config.s
 COPY scripts/configure-apt-repos.sh /usr/local/bin/configure-apt-repos.sh
 
 ENV SDK_PLATFORM_VERSION_FILE=/usr/local/share/sima-sdk/platform-version
-RUN if { [ "${SDK_APT_CHANNEL}" = daily ] || { [ "${SDK_APT_CHANNEL}" = pre-release ] && [ "${BASE_SDK_VERSION%%.*}" = 3 ]; }; }; then \
+RUN { [ -n "${BASE_SDK_VERSION}" ] && [ -n "${SDK_APT_CHANNEL}" ]; } || \
+      { echo "BASE_SDK_VERSION and SDK_APT_CHANNEL build args are required; use build.sh" >&2; exit 1; } && \
+    if { [ "${SDK_APT_CHANNEL}" = daily ] || { [ "${SDK_APT_CHANNEL}" = pre-release ] && [ "${BASE_SDK_VERSION%%.*}" = 3 ]; }; }; then \
       PRE_RELEASE_BASE="${BASE_SDK_VERSION}" STABLE_BASE_SDK_VERSION="${BASE_SDK_VERSION}" \
         bash /usr/local/bin/resolve-platform-config.sh > /tmp/platform-config && \
       sed -n 's/^base_sdk_version=//p' /tmp/platform-config > "${SDK_PLATFORM_VERSION_FILE}"; \

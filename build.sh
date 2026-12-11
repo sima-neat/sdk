@@ -14,8 +14,10 @@ MINIMAL_IMAGE="${MINIMAL_IMAGE:-0}"
 SDK_PKG_LIST="${SDK_PKG_LIST:-}"
 SDK_BASE_IMAGE="${SDK_BASE_IMAGE:-ubuntu:24.04}"
 DOCKER_PLATFORM="${DOCKER_PLATFORM:-}"
-BASE_SDK_VERSION="${BASE_SDK_VERSION:-3.1.0~git202612020244.3e3b68e-3120}"
-SDK_APT_CHANNEL="${SDK_APT_CHANNEL:-daily}"
+# Empty means: resolve both from deps/manifest.json (elxr_version and the
+# optional official sdk.sysroot-version pin) through the shared resolver.
+BASE_SDK_VERSION="${BASE_SDK_VERSION:-}"
+SDK_APT_CHANNEL="${SDK_APT_CHANNEL:-}"
 SDK_CROSS_TOOLCHAIN_IMAGE="${SDK_CROSS_TOOLCHAIN_IMAGE:-debian:trixie}"
 REQUESTED_PRE_RELEASE_BASE="${REQUESTED_PRE_RELEASE_BASE:-}"
 NEAT_BRANCH="${NEAT_BRANCH:-main}"
@@ -54,8 +56,8 @@ Environment overrides:
   DOCKER_PLATFORM  Docker platform to build, e.g. linux/amd64 or linux/arm64 (default: current host)
   SDK_BASE_IMAGE  Base Docker image for the SDK host/container userspace (default: ${SDK_BASE_IMAGE})
   SDK_CROSS_TOOLCHAIN_IMAGE  Base image used only to source the pinned aarch64 cross compiler (default: ${SDK_CROSS_TOOLCHAIN_IMAGE})
-  BASE_SDK_VERSION  Base eLxr/SiMa SDK package version to install (default: ${BASE_SDK_VERSION})
-  SDK_APT_CHANNEL  Platform package channel: release, pre-release, or daily (default: ${SDK_APT_CHANNEL})
+  BASE_SDK_VERSION  Base eLxr/SiMa SDK package version to install (default: resolved from elxr_version in deps/manifest.json)
+  SDK_APT_CHANNEL  Platform package channel: release, pre-release, or daily (default: resolved with BASE_SDK_VERSION)
   NEAT_BRANCH  NEAT Framework branch to bake into /neat-resources (default: ${NEAT_BRANCH})
   NEAT_VERSION  NEAT Framework version/tag to bake into /neat-resources (default: ${NEAT_VERSION})
   NEAT_CORE_TARGET  Override the Neat Core Vulcan package target from deps/manifest.json
@@ -105,6 +107,25 @@ fi
 
 if [[ ! -f "${DOCKERFILE}" ]]; then
   echo "Dockerfile not found: ${DOCKERFILE}" >&2
+  exit 1
+fi
+
+if [[ -z "${BASE_SDK_VERSION}" ]]; then
+  manifest_platform_config="$(env -u PRE_RELEASE_BASE -u STABLE_BASE_SDK_VERSION \
+    SDK_DEPS_MANIFEST="$(neat_deps_manifest_path)" "${SCRIPT_DIR}/scripts/resolve-platform-config.sh")" || {
+    echo "Platform selection from deps/manifest.json failed" >&2
+    exit 1
+  }
+  manifest_channel="$(printf '%s\n' "${manifest_platform_config}" | sed -n 's/^sdk_apt_channel=//p')"
+  if [[ -n "${SDK_APT_CHANNEL}" && "${SDK_APT_CHANNEL}" != "${manifest_channel}" ]]; then
+    echo "SDK_APT_CHANNEL=${SDK_APT_CHANNEL} differs from the manifest's ${manifest_channel} platform; set BASE_SDK_VERSION too to override" >&2
+    exit 1
+  fi
+  SDK_APT_CHANNEL="${manifest_channel}"
+  BASE_SDK_VERSION="$(printf '%s\n' "${manifest_platform_config}" | sed -n 's/^base_sdk_version=//p')"
+  [[ -n "${SDK_APT_CHANNEL}" && -n "${BASE_SDK_VERSION}" ]] || { echo "Platform version resolution failed" >&2; exit 1; }
+elif [[ -z "${SDK_APT_CHANNEL}" ]]; then
+  echo "BASE_SDK_VERSION=${BASE_SDK_VERSION} needs SDK_APT_CHANNEL (release, pre-release or daily)" >&2
   exit 1
 fi
 

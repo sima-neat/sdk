@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       pre_release_base:
-        description: Daily/pre-release selector (empty = pinned B3120; a base version selects its latest daily)
+        description: Optional platform override for experiments (empty = elxr_version in deps/manifest.json; refused on tags)
         required: false
         type: string
 
@@ -52,6 +52,7 @@ jobs:
       sdk_apt_channel: ${{ steps.resolve.outputs.sdk_apt_channel }}
       requested_pre_release_base: ${{ steps.resolve.outputs.requested_pre_release_base }}
       base_sdk_version: ${{ steps.resolve.outputs.base_sdk_version }}
+      elxr_version: ${{ steps.resolve.outputs.elxr_version }}
 
     steps:
       - name: Check out repository
@@ -60,7 +61,7 @@ jobs:
       - name: Resolve stable or pre-release platform version
         id: resolve
         env:
-          PRE_RELEASE_BASE: ${{ inputs.pre_release_base || '3.1.0~git202612020244.3e3b68e-3120' }}
+          PRE_RELEASE_BASE: ${{ inputs.pre_release_base }}
         run: |
           set -euo pipefail
           scripts/resolve-platform-config.sh | tee "${RUNNER_TEMP}/platform-config.env"
