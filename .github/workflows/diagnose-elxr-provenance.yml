@@ -1,5 +1,7 @@
 name: Diagnose eLxr report provenance
 on:
+  push:
+    branches: [codex/elxr-provenance-recovery]
   workflow_dispatch:
 permissions:
   contents: read
