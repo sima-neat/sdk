@@ -33,6 +33,24 @@ grep -Fxq 'Neat Core = not bundled' "${tmpdir}/platform-release" || fail "Core s
 sdk_version="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sdk-version"])' "${SDK_DEPS_MANIFEST}")"
 grep -Fxq "SDK Version = ${sdk_version}_Palette_SDK_neat_develop_abcdef1" "${tmpdir}/platform-release" || fail "develop SDK version must come from the manifest"
 
+# The committed sdk-version may equal platform-version; a distinct value shows
+# the branch SDK version comes from sdk-version and nothing else.
+python3 - "${SDK_DEPS_MANIFEST}" "${tmpdir}/distinct-manifest.json" <<'PY'
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+manifest["sdk-version"] = "9.8.7"
+json.dump(manifest, open(sys.argv[2], "w"))
+PY
+SDK_DEPS_MANIFEST="${tmpdir}/distinct-manifest.json" \
+SDK_RELEASE_FILE="${tmpdir}/distinct-release" \
+SDK_RELEASE_REF=develop-abcdef1 \
+BASE_SDK_VERSION=3.0.0~pre4460 \
+SDK_APT_CHANNEL=pre-release \
+SDK_GIT_BRANCH=develop \
+SDK_GIT_HASH=abcdef1 \
+  "${WRITER}"
+grep -Fxq 'SDK Version = 9.8.7_Palette_SDK_neat_develop_abcdef1' "${tmpdir}/distinct-release" || fail "branch SDK version must come from sdk-version"
+
 SDK_RELEASE_FILE="${tmpdir}/stable-release" \
 SDK_RELEASE_REF=v3.0.0 \
 BASE_SDK_VERSION=3.0.0 \
