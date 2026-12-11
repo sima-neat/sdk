@@ -75,6 +75,17 @@ def test_repository_alias_does_not_accept_untrusted_urls():
             report.normalize_repository_url(url)
 
 
+def test_public_github_sources_in_platform_manifests():
+    changes = report.parse_manifest_changes(
+        "m smifb-modalix 4.6.0+sima1~git.3a2a561 -> 4.6.0+sima2~git.3a2a561 "
+        "https://github.com/teddywlq/smifb4.0.git\n"
+    )
+    url = changes[0].repository_url
+    assert url == "https://github.com/teddywlq/smifb4.0"
+    assert report.clone_url(url) == "https://github.com/teddywlq/smifb4.0.git"
+    assert report.commit_link(url, "3a2a561") == url + "/commit/3a2a561"
+
+
 def test_new_manifest_shape_parses_add_remove_and_modify():
     changes = report.parse_manifest_changes(
         "m linux-libc-dev 6.18.3-2031 -> 6.18.3-2032 https://bitbucket.org/sima-ai/simaai-linux.git\n"
@@ -102,7 +113,7 @@ def test_legacy_manifest_shape_remains_readable_for_replays():
     assert all(change.repository_url is None for change in changes)
 
 
-def test_manifest_rejects_non_bitbucket_source_urls():
+def test_manifest_rejects_unsupported_source_hosts():
     try:
         report.parse_manifest_changes(
             "m package 1.0~git.abcdef0 -> 1.1~git.abcdef1 https://example.invalid/repo.git\n"

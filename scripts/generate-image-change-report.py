@@ -145,7 +145,7 @@ def normalize_repository_url(value: str) -> str:
     path = parsed.path.strip("/").removesuffix(".git")
     if (
         parsed.scheme != "https"
-        or parsed.hostname not in {"bitbucket.org", "ssh.bitbucket.org"}
+        or parsed.hostname not in {"bitbucket.org", "ssh.bitbucket.org", "github.com"}
         or parsed.username
         or parsed.password
         or parsed.port
@@ -154,7 +154,8 @@ def normalize_repository_url(value: str) -> str:
         or len(path.split("/")) != 2
     ):
         raise ValueError(f"Unsupported manifest repository URL: {value!r}")
-    return f"https://bitbucket.org/{path}"
+    host = "github.com" if parsed.hostname == "github.com" else "bitbucket.org"
+    return f"https://{host}/{path}"
 
 
 def git_hash(version: str | None) -> str | None:
@@ -291,7 +292,10 @@ def repository_name(repository_url: str | None) -> str | None:
 
 def clone_url(repository_url: str) -> str:
     normalized = normalize_repository_url(repository_url)
-    path = urllib.parse.urlparse(normalized).path.strip("/")
+    parsed = urllib.parse.urlparse(normalized)
+    path = parsed.path.strip("/")
+    if parsed.hostname == "github.com":
+        return normalized + ".git"
     return f"ssh://git@ssh.bitbucket.org/{path}.git"
 
 
