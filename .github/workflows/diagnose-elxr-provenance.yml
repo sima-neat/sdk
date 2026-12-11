@@ -1,0 +1,40 @@
+name: Diagnose eLxr report provenance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: [self-hosted, Linux, X64, apt-mirror]
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Inspect Jenkins TLS trust
+        env:
+          JENKINS_USER: ${{ secrets.JENKINS_USERNAME || vars.JENKINS_USERNAME || secrets.JENKINS_USER || vars.JENKINS_USER }}
+          JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
+        run: |
+          mkdir -p out
+          command -v curl
+          for name in CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR; do
+            printf '%s=%s\n' "$name" "${!name}"
+          done
+          openssl s_client -connect jenkins.eng.sima.ai:443 -servername jenkins.eng.sima.ai -showcerts </dev/null > out/jenkins-public-chain.txt 2>&1 || true
+          python3 - <<'PY'
+          import importlib.util, sys
+          spec = importlib.util.spec_from_file_location('report', 'scripts/generate-image-change-report.py')
+          report = importlib.util.module_from_spec(spec)
+          sys.modules[spec.name] = report
+          spec.loader.exec_module(report)
+          jenkins = report.Jenkins(report.JENKINS_BASE_URL, report.JENKINS_BUILDER_PATH)
+          try:
+              print('Kernel source revision:', jenkins.source_commit(3393, 'linux-libc-dev', 'modalix'))
+          except Exception as exc:
+              print(type(exc).__name__, str(exc))
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jenkins-public-certificate-chain
+          path: out/
+          retention-days: 3
