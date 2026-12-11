@@ -145,7 +145,7 @@ def normalize_repository_url(value: str) -> str:
     path = parsed.path.strip("/").removesuffix(".git")
     if (
         parsed.scheme != "https"
-        or parsed.hostname != "bitbucket.org"
+        or parsed.hostname not in {"bitbucket.org", "ssh.bitbucket.org"}
         or parsed.username
         or parsed.password
         or parsed.port

@@ -16,7 +16,7 @@ sys.modules[spec.name] = report
 spec.loader.exec_module(report)
 
 
-def test_workflow_generates_reports_fail_open_and_passes_them_to_slack():
+def test_workflow_surfaces_report_failures_and_passes_reports_to_slack():
     import yaml
 
     workflow = yaml.safe_load(
@@ -25,7 +25,7 @@ def test_workflow_generates_reports_fail_open_and_passes_them_to_slack():
     steps = workflow["jobs"]["sync"]["steps"]
     generate = next(step for step in steps if "generate-image-change-report.py" in step.get("run", ""))
     notify = next(step for step in steps if "notify-mirror-versions.py" in step.get("run", ""))
-    assert generate["continue-on-error"] is True
+    assert not generate.get("continue-on-error", False)
     assert "--evidence-dir out/daily-platform-images/change-reports" in generate["run"]
     assert "--replay-build" in generate["run"]
     assert "https://bitbucket.org/site/ssh" in generate["run"]
@@ -48,6 +48,31 @@ def test_manifest_repository_url_drives_repository_identity_and_clone_transport(
     assert report.normalize_repository_url(url) == "https://bitbucket.org/sima-ai/cvu-sw"
     assert report.repository_name(url) == "sima-ai/cvu-sw"
     assert report.clone_url(url) == "ssh://git@bitbucket.org/sima-ai/cvu-sw.git"
+
+
+def test_manifest_ssh_hostname_is_normalized_before_repository_access():
+    changes = report.parse_manifest_changes(
+        "m cvu-sw 2.2.0~git.80485fe -> 2.2.0~git.8c62f50 "
+        "https://ssh.bitbucket.org/sima-ai/cvu-sw.git\n"
+    )
+    url = changes[0].repository_url
+    assert url == "https://bitbucket.org/sima-ai/cvu-sw"
+    assert report.repository_name(url) == "sima-ai/cvu-sw"
+    assert report.clone_url(url) == "ssh://git@bitbucket.org/sima-ai/cvu-sw.git"
+
+
+def test_repository_alias_does_not_accept_untrusted_urls():
+    import pytest
+
+    for url in (
+        "https://ssh.bitbucket.org.evil.invalid/sima-ai/cvu-sw.git",
+        "https://user@ssh.bitbucket.org/sima-ai/cvu-sw.git",
+        "https://ssh.bitbucket.org:443/sima-ai/cvu-sw.git",
+        "https://ssh.bitbucket.org/sima-ai/cvu-sw.git?token=secret",
+        "http://ssh.bitbucket.org/sima-ai/cvu-sw.git",
+    ):
+        with pytest.raises(ValueError, match="Unsupported manifest repository URL"):
+            report.normalize_repository_url(url)
 
 
 def test_new_manifest_shape_parses_add_remove_and_modify():

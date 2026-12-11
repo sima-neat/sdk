@@ -197,7 +197,6 @@ jobs:
 
       - name: Generate source change reports for new device images
         if: ${{ !cancelled() && steps.daily_credentials.outcome == 'success' && (inputs.replay_image_build != '' || github.event_name == 'schedule' || inputs.publish == true) }}
-        continue-on-error: true
         env:
           GIT_TERMINAL_PROMPT: "0"
           JENKINS_USER: ${{ secrets.JENKINS_USERNAME || vars.JENKINS_USERNAME || secrets.JENKINS_USER || vars.JENKINS_USER }}
