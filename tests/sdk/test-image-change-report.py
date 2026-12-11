@@ -609,3 +609,24 @@ def test_mixed_release_lines_use_their_channel_package_indexes(monkeypatch, tmp_
     monkeypatch.setattr(sys, 'argv', args)
     assert report.main() == 0
     assert selected == {build: version for build, (_, version) in builds.items()}
+
+
+def test_jenkins_uses_configured_ca_bundle_without_disabling_verification(monkeypatch):
+    monkeypatch.setenv("JENKINS_CA_BUNDLE", "/trusted/corporate-ca.pem")
+    monkeypatch.setenv("JENKINS_USER", "test-user")
+    monkeypatch.setenv("JENKINS_API_TOKEN", "test-token")
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        return types.SimpleNamespace(returncode=0, stdout="console", stderr="")
+
+    monkeypatch.setattr(report.subprocess, "run", run)
+    jenkins = report.Jenkins(report.JENKINS_BASE_URL, report.JENKINS_BUILDER_PATH)
+    assert jenkins.read("/consoleText") == "console"
+    command, kwargs = calls[0]
+    assert 'cacert = "/trusted/corporate-ca.pem"' in kwargs["input"]
+    assert "Authorization: Basic " in kwargs["input"]
+    assert "test-token" not in str(command)
+    assert "insecure" not in kwargs["input"]
+    assert "--insecure" not in command

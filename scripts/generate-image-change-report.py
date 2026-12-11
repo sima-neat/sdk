@@ -227,6 +227,7 @@ class Jenkins:
         self.base_url = base_url.rstrip("/")
         self.builder_path = "/" + builder_path.strip("/") + "/"
         self.authorization = None
+        self.ca_bundle = os.environ.get("JENKINS_CA_BUNDLE")
         user = os.environ.get("JENKINS_USER", "")
         token = os.environ.get("JENKINS_API_TOKEN", "")
         if not (user and token):
@@ -243,6 +244,8 @@ class Jenkins:
         # curl uses the runner's managed CA trust. Passing the authorization
         # header through stdin keeps credentials out of argv and error output.
         config = "silent\nshow-error\nfail\nmax-time = 60\n"
+        if self.ca_bundle:
+            config += f"cacert = {json.dumps(self.ca_bundle)}\n"
         if self.authorization:
             config += f'header = "Authorization: {self.authorization}"\n'
         process = subprocess.run(

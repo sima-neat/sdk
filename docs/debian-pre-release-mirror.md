@@ -414,7 +414,13 @@ converted to `ssh://git@ssh.bitbucket.org/...` for Git operations. The workflow 
 Bitbucket Cloud's published host keys into an isolated known-hosts file. Jenkins
 build-number provenance additionally requires `JENKINS_USERNAME` (or the legacy
 `JENKINS_USER`) as a GitHub variable or secret, plus the `JENKINS_API_TOKEN`
-secret, to be available to the production environment.
+secret, to be available to the production environment. The workflow combines the
+system CA bundle with `certs/cato-networks-root-ca.pem` for Jenkins requests
+through the corporate TLS inspection gateway. The Cato root fingerprint is
+`03:CB:01:60:35:6C:41:5A:E3:7F:B5:75:7C:4F:C6:2A:C1:E0:79:AC:16:28:94:41:5B:FA:A8:B2:7E:BF:D2:B1`;
+its chain was verified against the existing macOS corporate trust store.
+Certificate and hostname verification remain enabled. Outside the workflow,
+`JENKINS_CA_BUNDLE` can select an explicit trusted CA bundle.
 
 For an already-published image, manually dispatch `Sync pre-release Debian
 mirror` with `replay_image_build` set to its complete build name, for example

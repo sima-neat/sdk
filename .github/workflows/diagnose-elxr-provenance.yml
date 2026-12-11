@@ -18,6 +18,8 @@ jobs:
           JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
         run: |
           mkdir -p out
+          cat /etc/ssl/certs/ca-certificates.crt certs/cato-networks-root-ca.pem > out/jenkins-ca-bundle.pem
+          export JENKINS_CA_BUNDLE="${PWD}/out/jenkins-ca-bundle.pem"
           command -v curl
           for name in CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR; do
             printf '%s=%s\n' "$name" "${!name}"
@@ -30,10 +32,17 @@ jobs:
           sys.modules[spec.name] = report
           spec.loader.exec_module(report)
           jenkins = report.Jenkins(report.JENKINS_BASE_URL, report.JENKINS_BUILDER_PATH)
-          try:
-              print('Kernel source revision:', jenkins.source_commit(3393, 'linux-libc-dev', 'modalix'))
-          except Exception as exc:
-              print(type(exc).__name__, str(exc))
+          import concurrent.futures, json
+          from pathlib import Path
+          def source(number):
+              try:
+                  return str(number), {'revision': jenkins.source_commit(number, 'linux-libc-dev', 'modalix')}
+              except Exception as exc:
+                  return str(number), {'error': str(exc)}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+              revisions = dict(pool.map(source, [2692, 2712, 2730, 2760, 2783, 2788, 2822, 2835, 2856, 2885, 2923, 2933, 2934, 2948, 2977, 3041, 3042, 3054, 3056, 3085, 3090, 3093, 3120, 3125, 3177, 3189, 3240, 3242, 3309, 3323, 3352, 3388, 3393, 3422]))
+          Path('out/kernel-revisions.json').write_text(json.dumps(revisions, indent=2))
+          print(json.dumps(revisions, indent=2))
           PY
       - uses: actions/upload-artifact@v7
         with:

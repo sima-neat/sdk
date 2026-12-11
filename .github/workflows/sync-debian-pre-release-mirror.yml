@@ -218,6 +218,15 @@ jobs:
             export GIT_SSH_COMMAND="${GIT_SSH_COMMAND} -o IdentitiesOnly=yes -i ${bitbucket_key}"
           fi
           unset BITBUCKET_SSH_PRIVATE_KEY
+          jenkins_ca_bundle="${RUNNER_TEMP}/jenkins-report-ca-bundle.pem"
+          cat /etc/ssl/certs/ca-certificates.crt certs/cato-networks-root-ca.pem > "${jenkins_ca_bundle}"
+          export JENKINS_CA_BUNDLE="${jenkins_ca_bundle}"
+          # Reject broken CI authentication before publishing an empty comparison.
+          python3 - <<'PYSSH'
+          import os, shlex, subprocess
+          subprocess.run(shlex.split(os.environ['GIT_SSH_COMMAND']) +
+                         ['-T', 'git@ssh.bitbucket.org'], check=True)
+          PYSSH
           arguments=(
             --output-dir "${DEBIAN_MIRROR_WORK_ROOT}/version-notifications/image-change-reports"
             --evidence-dir out/daily-platform-images/change-reports
