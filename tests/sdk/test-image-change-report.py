@@ -16,7 +16,7 @@ sys.modules[spec.name] = report
 spec.loader.exec_module(report)
 
 
-def test_workflow_generates_reports_fail_open_and_passes_them_to_slack():
+def test_workflow_surfaces_report_failures_and_passes_reports_to_slack():
     import yaml
 
     workflow = yaml.safe_load(
@@ -25,7 +25,7 @@ def test_workflow_generates_reports_fail_open_and_passes_them_to_slack():
     steps = workflow["jobs"]["sync"]["steps"]
     generate = next(step for step in steps if "generate-image-change-report.py" in step.get("run", ""))
     notify = next(step for step in steps if "notify-mirror-versions.py" in step.get("run", ""))
-    assert generate["continue-on-error"] is True
+    assert not generate.get("continue-on-error", False)
     assert "--evidence-dir out/daily-platform-images/change-reports" in generate["run"]
     assert "--replay-build" in generate["run"]
     assert "https://bitbucket.org/site/ssh" in generate["run"]
@@ -47,7 +47,43 @@ def test_manifest_repository_url_drives_repository_identity_and_clone_transport(
     url = "https://bitbucket.org/sima-ai/cvu-sw.git"
     assert report.normalize_repository_url(url) == "https://bitbucket.org/sima-ai/cvu-sw"
     assert report.repository_name(url) == "sima-ai/cvu-sw"
-    assert report.clone_url(url) == "ssh://git@bitbucket.org/sima-ai/cvu-sw.git"
+    assert report.clone_url(url) == "ssh://git@ssh.bitbucket.org/sima-ai/cvu-sw.git"
+
+
+def test_manifest_ssh_hostname_is_normalized_before_repository_access():
+    changes = report.parse_manifest_changes(
+        "m cvu-sw 2.2.0~git.80485fe -> 2.2.0~git.8c62f50 "
+        "https://ssh.bitbucket.org/sima-ai/cvu-sw.git\n"
+    )
+    url = changes[0].repository_url
+    assert url == "https://bitbucket.org/sima-ai/cvu-sw"
+    assert report.repository_name(url) == "sima-ai/cvu-sw"
+    assert report.clone_url(url) == "ssh://git@ssh.bitbucket.org/sima-ai/cvu-sw.git"
+
+
+def test_repository_alias_does_not_accept_untrusted_urls():
+    import pytest
+
+    for url in (
+        "https://ssh.bitbucket.org.evil.invalid/sima-ai/cvu-sw.git",
+        "https://user@ssh.bitbucket.org/sima-ai/cvu-sw.git",
+        "https://ssh.bitbucket.org:443/sima-ai/cvu-sw.git",
+        "https://ssh.bitbucket.org/sima-ai/cvu-sw.git?token=secret",
+        "http://ssh.bitbucket.org/sima-ai/cvu-sw.git",
+    ):
+        with pytest.raises(ValueError, match="Unsupported manifest repository URL"):
+            report.normalize_repository_url(url)
+
+
+def test_public_github_sources_in_platform_manifests():
+    changes = report.parse_manifest_changes(
+        "m smifb-modalix 4.6.0+sima1~git.3a2a561 -> 4.6.0+sima2~git.3a2a561 "
+        "https://github.com/teddywlq/smifb4.0.git\n"
+    )
+    url = changes[0].repository_url
+    assert url == "https://github.com/teddywlq/smifb4.0"
+    assert report.clone_url(url) == "https://github.com/teddywlq/smifb4.0.git"
+    assert report.commit_link(url, "3a2a561") == url + "/commit/3a2a561"
 
 
 def test_new_manifest_shape_parses_add_remove_and_modify():
@@ -77,7 +113,7 @@ def test_legacy_manifest_shape_remains_readable_for_replays():
     assert all(change.repository_url is None for change in changes)
 
 
-def test_manifest_rejects_non_bitbucket_source_urls():
+def test_manifest_rejects_unsupported_source_hosts():
     try:
         report.parse_manifest_changes(
             "m package 1.0~git.abcdef0 -> 1.1~git.abcdef1 https://example.invalid/repo.git\n"
@@ -187,6 +223,7 @@ def test_new_repository_cache_fetches_remote_tracking_refs(monkeypatch, tmp_path
     )
 
     assert commands[0][:4] == ["git", "clone", "--bare", "--filter=blob:none"]
+    assert commands[0][-2] == "ssh://git@ssh.bitbucket.org/sima-ai/swsoc-elxr.git"
     assert commands[1] == (
         repository, "fetch", "--prune", "--no-tags", "origin",
         "+refs/heads/*:refs/remotes/origin/*",
@@ -350,7 +387,8 @@ def test_jenkins_timeout_degrades_to_unavailable_provenance(tmp_path):
     )
 
     assert section["comparison"]["relationship"] == "unavailable"
-    assert section["resolution_note"] == "Jenkins provenance could not be read: TimeoutExpired."
+    assert "Jenkins provenance could not be read: TimeoutExpired" in section["resolution_note"]
+    assert "timed out after 70 seconds" in section["resolution_note"]
 
 
 def test_ordinary_debian_revision_does_not_query_jenkins(tmp_path):
@@ -582,3 +620,24 @@ def test_mixed_release_lines_use_their_channel_package_indexes(monkeypatch, tmp_
     monkeypatch.setattr(sys, 'argv', args)
     assert report.main() == 0
     assert selected == {build: version for build, (_, version) in builds.items()}
+
+
+def test_jenkins_uses_configured_ca_bundle_without_disabling_verification(monkeypatch):
+    monkeypatch.setenv("JENKINS_CA_BUNDLE", "/trusted/corporate-ca.pem")
+    monkeypatch.setenv("JENKINS_USER", "test-user")
+    monkeypatch.setenv("JENKINS_API_TOKEN", "test-token")
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        return types.SimpleNamespace(returncode=0, stdout="console", stderr="")
+
+    monkeypatch.setattr(report.subprocess, "run", run)
+    jenkins = report.Jenkins(report.JENKINS_BASE_URL, report.JENKINS_BUILDER_PATH)
+    assert jenkins.read("/consoleText") == "console"
+    command, kwargs = calls[0]
+    assert 'cacert = "/trusted/corporate-ca.pem"' in kwargs["input"]
+    assert "Authorization: Basic " in kwargs["input"]
+    assert "test-token" not in str(command)
+    assert "insecure" not in kwargs["input"]
+    assert "--insecure" not in command
