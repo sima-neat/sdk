@@ -29,10 +29,22 @@ assert_dependency_ref() {
     exit 1
   fi
 }
-assert_dependency_ref core v1.0.0_B3120
-assert_dependency_ref apps v1.0.0_B3120
-assert_dependency_ref insight v0.0.11
-assert_dependency_ref sima-cli v2.1.24
+# The helper must return exactly what deps/manifest.json pins, whatever that is
+# (sima-neat/sdk#167): the test checks parsing, not a second copy of the pins.
+manifest_ref() {
+  python3 - "${SDK_DEPS_MANIFEST}" "$1" <<'PY'
+import json
+import sys
+
+ref = json.load(open(sys.argv[1], encoding="utf-8"))[sys.argv[2]]["ref"]
+if not isinstance(ref, str) or not ref:
+    raise SystemExit(f"{sys.argv[2]} has no ref in the manifest")
+print(ref)
+PY
+}
+for dependency in core apps insight sima-cli; do
+  assert_dependency_ref "${dependency}" "$(manifest_ref "${dependency}")"
+done
 
 git_repo="${TMP_DIR}/git-source"
 git init --quiet "${git_repo}"

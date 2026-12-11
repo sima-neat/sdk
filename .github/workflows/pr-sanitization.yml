@@ -11,3 +11,7 @@ permissions:
 jobs:
   pr-sanitization:
     uses: sima-neat/.github/.github/workflows/pr-sanitization.yml@main
+    with:
+      # *-prep covers every platform preparation line (3.1.0-prep and later)
+      # without editing this file for each new line.
+      allowed_base_patterns: develop,release-*,integration/*,*-prep
