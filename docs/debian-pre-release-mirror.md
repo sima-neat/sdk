@@ -377,7 +377,7 @@ The GitHub workflow link is also retained.
 ### Device image source provenance
 
 Current `manifestChanges.txt` rows identify the operation (`+`, `-`, or `m`),
-package, version transition, and canonical Bitbucket repository URL. Image
+package, version transition, and source repository URL. Image
 change reports use that URL directly; the SDK no longer maintains a separate
 package-to-repository or package-to-Jenkins map.
 
@@ -410,7 +410,8 @@ Use a dedicated CI key with read access to the manifest repositories. A supplied
 key is written to an owner-only temporary file and removed after generation.
 HTTPS repository URLs from
 the manifest are normalized to `https://bitbucket.org` for report links and
-converted to `ssh://git@ssh.bitbucket.org/...` for Git operations. The workflow loads
+converted to `ssh://git@ssh.bitbucket.org/...` for Git operations. Public GitHub
+source URLs are fetched over HTTPS and retain GitHub commit links. The workflow loads
 Bitbucket Cloud's published host keys into an isolated known-hosts file. Jenkins
 build-number provenance additionally requires `JENKINS_USERNAME` (or the legacy
 `JENKINS_USER`) as a GitHub variable or secret, plus the `JENKINS_API_TOKEN`
