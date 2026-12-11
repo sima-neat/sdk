@@ -216,7 +216,7 @@ manifest = json.loads(Path(sys.argv[1]).read_text())
 manifest['platform-only'] = True
 Path(sys.argv[2]).write_text(json.dumps(manifest))
 PYTEST
-SDK_DEPS_MANIFEST="${TMP_DIR}/platform-only.json" SDK_APT_CHANNEL=daily \
+SDK_DEPS_MANIFEST="${TMP_DIR}/platform-only.json" SDK_APT_CHANNEL="${manifest_channel}" \
   run_build "${ROOT_DIR}/build.sh" example/sdk platform-only
 assert_arg SDK_PLATFORM_ONLY=1
 assert_arg NEAT_CORE_SOURCE_REF=

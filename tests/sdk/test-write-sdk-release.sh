@@ -30,7 +30,8 @@ grep -Fxq 'Platform Base = 3.0.0' "${tmpdir}/platform-release" || fail "platform
 grep -Fxq 'Platform Channel = pre-release' "${tmpdir}/platform-release" || fail "channel missing"
 grep -Fxq 'Requested Pre-release Base = 3.0.0' "${tmpdir}/platform-release" || fail "requested selector missing"
 grep -Fxq 'Neat Core = not bundled' "${tmpdir}/platform-release" || fail "Core status missing"
-grep -Fxq 'SDK Version = 3.1.0_Palette_SDK_neat_develop_abcdef1' "${tmpdir}/platform-release" || fail "develop SDK version must come from the manifest"
+sdk_version="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sdk-version"])' "${SDK_DEPS_MANIFEST}")"
+grep -Fxq "SDK Version = ${sdk_version}_Palette_SDK_neat_develop_abcdef1" "${tmpdir}/platform-release" || fail "develop SDK version must come from the manifest"
 
 SDK_RELEASE_FILE="${tmpdir}/stable-release" \
 SDK_RELEASE_REF=v3.0.0 \
