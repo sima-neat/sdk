@@ -26,8 +26,19 @@ printf '%s' 'abcdef123456'
 SH
 chmod +x "${TMP_DIR}/bin/curl"
 
+# The bundling checks need a full SDK, also on a branch whose manifest is
+# platform-only (the image Vulcan's CI snapshot is made from).
+python3 - "${ROOT_DIR}/deps/manifest.json" "${TMP_DIR}/full.json" <<'PYTEST'
+import json, sys
+from pathlib import Path
+manifest = json.loads(Path(sys.argv[1]).read_text())
+manifest['platform-only'] = False
+Path(sys.argv[2]).write_text(json.dumps(manifest))
+PYTEST
+
 run_build() {
-  DOCKER_ARGS_LOG="${TMP_DIR}/docker-args" \
+  SDK_DEPS_MANIFEST="${SDK_DEPS_MANIFEST:-${TMP_DIR}/full.json}" \
+    DOCKER_ARGS_LOG="${TMP_DIR}/docker-args" \
     PATH="${TMP_DIR}/bin:${PATH}" \
     SDK_APT_CHANNEL="${SDK_APT_CHANNEL:-}" \
     SDK_SYSROOT_RESOLVER="${SDK_SYSROOT_RESOLVER:-${ROOT_DIR}/tests/sdk/fake-resolve-sysroot.py}" \
@@ -194,6 +205,7 @@ Version: 3.0.0~git202609090314.abcdef0-1218
 Architecture: all
 EOF
 env -u SDK_APT_CHANNEL -u BASE_SDK_VERSION \
+  SDK_DEPS_MANIFEST="${TMP_DIR}/full.json" \
   DOCKER_ARGS_LOG="${TMP_DIR}/docker-args" PATH="${TMP_DIR}/bin:${PATH}" \
   PRE_RELEASE_PACKAGES_FILE="${TMP_DIR}/Packages" SDK_PKG_LIST=libpgm-dev DOCKER_PLATFORM=linux/amd64 \
   GITHUB_REF_NAME=3.1.0-prep GITHUB_REF_TYPE=branch \
