@@ -105,7 +105,10 @@ jobs:
               source_ref="${WORKFLOW_RUN_HEAD_BRANCH:?}"
               source_sha="${WORKFLOW_RUN_HEAD_SHA:?}"
               branch_tag="$(sanitize_ref "${source_ref}")"
-              if [[ "${source_ref}" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$ ]] && ! has_source_branch "${source_ref}"; then
+              # Release tags (vX.Y.Z, vX.Y.Z.N) and weekly snapshot tags
+              # (vX.Y.Z_weekly_BN) are all published as ghcr.io/<owner>/sdk:<tag>
+              # by docker-build.yml, not as a branch image.
+              if [[ "${source_ref}" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+|_weekly_B[1-9][0-9]*)?$ ]] && ! has_source_branch "${source_ref}"; then
                 repository="sdk"
                 image_tag="${source_ref}"
                 package_version="${source_ref#v}"
