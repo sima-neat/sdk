@@ -70,6 +70,9 @@ jobs:
       - name: Run platform profile tests
         run: |
           tests/sdk/test-resolve-platform-config.sh
+          # These two depend on the ref, so show on every branch that they also pass on a tag.
+          GITHUB_REF_TYPE=tag tests/sdk/test-resolve-platform-config.sh
+          GITHUB_REF_TYPE=tag tests/sdk/test-build-script.sh
           tests/sdk/test-write-sdk-release.sh
           tests/sdk/test-devkit-platform-profile.sh
           tests/sdk/test-devkit-neat-sync.sh
