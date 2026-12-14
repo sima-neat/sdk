@@ -273,7 +273,7 @@ Package: simaai-palette-modalix
 Version: 3.0.0~pre2254
 Architecture: all
 EOF
-master="$(PRE_RELEASE_PACKAGES_FILE="${tmpdir}/MasterPackages" PRE_RELEASE_BASE='3.0.0~pre2254' GITHUB_REF_NAME=develop run_resolver)"
+master="$(PRE_RELEASE_PACKAGES_FILE="${tmpdir}/MasterPackages" PRE_RELEASE_BASE='3.0.0~pre2254' GITHUB_REF_TYPE=branch GITHUB_REF_NAME=develop run_resolver)"
 grep -Fxq 'sdk_apt_channel=pre-release' <<< "${master}" || fail 'Master did not select pre-release'
 grep -Fxq 'base_sdk_version=3.0.0~pre2254' <<< "${master}" || fail 'Master version was not pinned'
 

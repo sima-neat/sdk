@@ -262,7 +262,8 @@ Package: simaai-palette-modalix
 Version: 3.0.0~pre2372
 Architecture: all
 EOF
-SDK_APT_CHANNEL=daily BASE_SDK_VERSION=3.0.0~pre2372 \
+# Tags refuse such a selector, so this must not inherit a tag from CI.
+SDK_APT_CHANNEL=daily BASE_SDK_VERSION=3.0.0~pre2372 GITHUB_REF_TYPE=branch \
   PRE_RELEASE_PACKAGES_FILE="${TMP_DIR}/MasterPackages" \
   run_build "${ROOT_DIR}/build.sh" example/sdk resolved-master
 assert_arg SDK_APT_CHANNEL=pre-release
