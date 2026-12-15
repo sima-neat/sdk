@@ -209,6 +209,7 @@ class DailySelectionTest(unittest.TestCase):
             self.assertEqual(args[1:4], ["modalix", PLATFORM, "6.18.3-1218"])
             self.assertIn("libgrpc-dev", args[4].split(","))
             self.assertIn("python3-dev", args[4].split(","))
+            self.assertIn("libcamera-dev", args[4].split(","))
             self.assertNotIn("appcomplex-dev", args[4].split(","))
             self.assertNotIn("simaai-memory-lib-dev", args[4].split(","))
             env["SDK_APT_CHANNEL"] = "pre-release"
@@ -217,6 +218,7 @@ class DailySelectionTest(unittest.TestCase):
             self.assertNotIn("appcomplex-dev", master_args[4].split(","))
             self.assertNotIn("simaai-memory-lib-dev", master_args[4].split(","))
             self.assertIn("a65apps-dev", master_args[4].split(","))
+            self.assertIn("libcamera-dev", master_args[4].split(","))
             self.assertIn("libgrpc-dev", master_args[4].split(","))
 
 
