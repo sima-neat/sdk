@@ -149,11 +149,13 @@ test('setup resolves weekly and preparation image metadata against the older pub
     '--manifest', manifest, '--receipt', '/dev/null', '--expect'], {encoding: 'utf8'});
   assert.equal(expected.status, 0, expected.stderr);
   const [channel, platformVersion] = expected.stdout.trim().split(' ');
-  for (const ref of ['v3.1.0_weekly_B3120', '3.1.0-prep-d716c3ad']) {
+  // The daily sync builds prep's next state on 3.1.0-prep-daily-staging before merging it.
+  for (const [ref, branch] of [['v3.1.0_weekly_B3120', '3.1.0-prep'], ['3.1.0-prep-d716c3ad', '3.1.0-prep'],
+    ['3.1.0-prep-daily-staging-d716c3ad', '3.1.0-prep-daily-staging']]) {
     const releaseFile = path.join(root, 'sdk-release');
     const writer = spawnSync('bash', [path.resolve(__dirname, '../../scripts/write-sdk-release.sh')], {
       encoding: 'utf8', env: {...process.env, SDK_RELEASE_FILE: releaseFile, SDK_DEPS_MANIFEST: manifest,
-        SDK_RELEASE_REF: ref, SDK_GIT_BRANCH: '3.1.0-prep', SDK_GIT_HASH: 'd716c3ad',
+        SDK_RELEASE_REF: ref, SDK_GIT_BRANCH: branch, SDK_GIT_HASH: 'd716c3ad',
         BASE_SDK_VERSION: platformVersion, SDK_APT_CHANNEL: channel,
         NEAT_CORE_STATUS_FILE: path.join(root, 'no-core-status')},
     });

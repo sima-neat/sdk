@@ -56,7 +56,8 @@ function validateCatalog(value) {
 function resolveCatalog(catalog, { release, imageSdkVersion, arch, codeServer, vscode, testVersion, allowCandidate = false, allowSdkFallback = false }) {
   validateCatalog(catalog);
   const releaseLine = /^release-(\d+\.\d+)(?:-[a-f0-9]{7,40})?$/.exec(release || '')?.[1];
-  const preparationVersion = /^(\d+\.\d+\.\d+)-prep-[a-f0-9]{7,40}$/.exec(release || '')?.[1];
+  // X.Y.Z-prep, and X.Y.Z-prep-daily-staging, where the daily sync builds prep's next state.
+  const preparationVersion = /^(\d+\.\d+\.\d+)-prep(?:-daily-staging)?-[a-f0-9]{7,40}$/.exec(release || '')?.[1];
   const developmentRef = /^(?!release-|v?\d+\.\d+\.\d+)[A-Za-z0-9_][A-Za-z0-9_.-]*-[a-f0-9]{7,40}$/.test(release || '');
   // Branch images record their exact SDK identity separately from the Git ref.
   // Commit-suffixed development refs use that explicit mapping too. Release
