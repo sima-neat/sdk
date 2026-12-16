@@ -377,7 +377,7 @@ The GitHub workflow link is also retained.
 ### Device image source provenance
 
 Current `manifestChanges.txt` rows identify the operation (`+`, `-`, or `m`),
-package, version transition, and canonical Bitbucket repository URL. Image
+package, version transition, and source repository URL. Image
 change reports use that URL directly; the SDK no longer maintains a separate
 package-to-repository or package-to-Jenkins map.
 
@@ -394,8 +394,9 @@ When a newly mirrored image contains `manifestChanges.txt`, the workflow writes
 the normalized evidence, a bounded Slack overview, and a self-contained HTML
 report. The notification posts the overview and uploads the HTML report in its
 thread using Slack's external upload API. The Slack app therefore needs both
-`chat:write` and `files:write`. Report generation is fail-open: source, Jenkins,
-or Codex failures do not suppress the base mirror notification.
+`chat:write` and `files:write`. A report-generation failure fails the workflow
+visibly. The independent base mirror notification still runs. Missing source,
+Jenkins, or Codex evidence is identified in generated reports.
 
 When Codex CLI is available, its structured analysis adds an evidence-based
 release risk assessment, affected functional areas, concrete QA scenarios, and
@@ -403,12 +404,24 @@ guidance for SDK consumers. The Slack overview carries only the highest-value
 points; the complete guidance remains in the HTML report. Missing source evidence
 must be reported as uncertainty rather than inferred behavior.
 
-The runner needs a Bitbucket-authorized SSH identity; HTTPS repository URLs from
-the manifest are converted to Bitbucket SSH clone URLs, and the workflow loads
+The runner needs a Bitbucket-authorized SSH identity, either provisioned on the
+runner or supplied through the `BITBUCKET_SSH_PRIVATE_KEY` repository secret.
+Use a dedicated CI key with read access to the manifest repositories. A supplied
+key is written to an owner-only temporary file and removed after generation.
+HTTPS repository URLs from
+the manifest are normalized to `https://bitbucket.org` for report links and
+converted to `ssh://git@ssh.bitbucket.org/...` for Git operations. Public GitHub
+source URLs are fetched over HTTPS and retain GitHub commit links. The workflow loads
 Bitbucket Cloud's published host keys into an isolated known-hosts file. Jenkins
 build-number provenance additionally requires `JENKINS_USERNAME` (or the legacy
 `JENKINS_USER`) as a GitHub variable or secret, plus the `JENKINS_API_TOKEN`
-secret, to be available to the production environment.
+secret, to be available to the production environment. The workflow combines the
+system CA bundle with `certs/cato-networks-root-ca.pem` for Jenkins requests
+through the corporate TLS inspection gateway. The Cato root fingerprint is
+`03:CB:01:60:35:6C:41:5A:E3:7F:B5:75:7C:4F:C6:2A:C1:E0:79:AC:16:28:94:41:5B:FA:A8:B2:7E:BF:D2:B1`;
+its chain was verified against the existing macOS corporate trust store.
+Certificate and hostname verification remain enabled. Outside the workflow,
+`JENKINS_CA_BUNDLE` can select an explicit trusted CA bundle.
 
 For an already-published image, manually dispatch `Sync pre-release Debian
 mirror` with `replay_image_build` set to its complete build name, for example

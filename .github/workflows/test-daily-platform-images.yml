@@ -2,6 +2,7 @@ name: Test daily platform image mirror
 on:
   pull_request:
     paths:
+      - certs/cato-networks-root-ca.pem
       - scripts/platform-builds.py
       - scripts/generate-image-change-report.py
       - tests/sdk/test-image-change-report.py

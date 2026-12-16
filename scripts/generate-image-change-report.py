@@ -145,7 +145,7 @@ def normalize_repository_url(value: str) -> str:
     path = parsed.path.strip("/").removesuffix(".git")
     if (
         parsed.scheme != "https"
-        or parsed.hostname != "bitbucket.org"
+        or parsed.hostname not in {"bitbucket.org", "ssh.bitbucket.org", "github.com"}
         or parsed.username
         or parsed.password
         or parsed.port
@@ -154,7 +154,8 @@ def normalize_repository_url(value: str) -> str:
         or len(path.split("/")) != 2
     ):
         raise ValueError(f"Unsupported manifest repository URL: {value!r}")
-    return f"https://bitbucket.org/{path}"
+    host = "github.com" if parsed.hostname == "github.com" else "bitbucket.org"
+    return f"https://{host}/{path}"
 
 
 def git_hash(version: str | None) -> str | None:
@@ -227,6 +228,7 @@ class Jenkins:
         self.base_url = base_url.rstrip("/")
         self.builder_path = "/" + builder_path.strip("/") + "/"
         self.authorization = None
+        self.ca_bundle = os.environ.get("JENKINS_CA_BUNDLE")
         user = os.environ.get("JENKINS_USER", "")
         token = os.environ.get("JENKINS_API_TOKEN", "")
         if not (user and token):
@@ -243,6 +245,8 @@ class Jenkins:
         # curl uses the runner's managed CA trust. Passing the authorization
         # header through stdin keeps credentials out of argv and error output.
         config = "silent\nshow-error\nfail\nmax-time = 60\n"
+        if self.ca_bundle:
+            config += f"cacert = {json.dumps(self.ca_bundle)}\n"
         if self.authorization:
             config += f'header = "Authorization: {self.authorization}"\n'
         process = subprocess.run(
@@ -291,8 +295,11 @@ def repository_name(repository_url: str | None) -> str | None:
 
 def clone_url(repository_url: str) -> str:
     normalized = normalize_repository_url(repository_url)
-    path = urllib.parse.urlparse(normalized).path.strip("/")
-    return f"ssh://git@bitbucket.org/{path}.git"
+    parsed = urllib.parse.urlparse(normalized)
+    path = parsed.path.strip("/")
+    if parsed.hostname == "github.com":
+        return normalized + ".git"
+    return f"ssh://git@ssh.bitbucket.org/{path}.git"
 
 
 def ensure_repository(cache_root: Path, repository_url: str) -> Path:
@@ -483,7 +490,7 @@ def collect_section(change: ManifestChange, cache_root: Path, jenkins: Jenkins,
                 if after_build else after_hash
             )
         except (OSError, subprocess.SubprocessError, urllib.error.URLError, RuntimeError) as error:
-            resolution_note = f"Jenkins provenance could not be read: {type(error).__name__}."
+            resolution_note = f"Jenkins provenance could not be read: {type(error).__name__}: {error}"
 
     section: dict[str, Any] = {
         "key": change.key,
