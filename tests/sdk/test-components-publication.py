@@ -74,6 +74,15 @@ class PublicationGateTests(unittest.TestCase):
                 publisher.merged_revision(self.event(),name)
 
 
+    def test_the_sdk_version_of_this_checkout_has_every_mapping(self):
+        # `sima-cli sdk setup` stops for an SDK version without a Model Compiler entry, and has no default.
+        root = Path(__file__).resolve().parents[2]
+        catalog = json.loads((root / 'components.json').read_text())
+        version = json.loads((root / 'deps/manifest.json').read_text())['sdk-version']
+        self.assertIn(version, catalog['model_compiler'], 'Add a Model Compiler for this sdk-version to components.json')
+        self.assertIn(version, [release for row in catalog['sdks'].values() for release in row['sdk_releases']],
+                      'Add this sdk-version to the sdk_releases of a cohort in components.json')
+
     def test_conditional_write_and_main_race(self):
         root = Path(__file__).resolve().parents[2]
         catalog = json.loads((root / 'components.json').read_text())

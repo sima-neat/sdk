@@ -218,5 +218,8 @@ Missing mappings, unsupported architectures, invalid data, and network failures
 stop compiler setup with a clear error; there is no default compiler or version
 range fallback. `--no-model-compiler` skips the optional compiler setup entirely.
 Older catalogs without `model_compiler` remain valid for editor clients but cannot
-resolve a compiler. Add explicit entries and increase `revision` for new SDKs;
-the normal reviewed main-build publication workflow publishes the catalog.
+resolve a compiler. Add explicit entries and increase `revision` for new SDKs. Add the
+`sdk_releases` alias in the same change: an SDK image fills in a missing alias from its
+bundled catalog only while the published `revision` is lower than the bundled one. A test
+requires both entries for the `sdk-version` in `deps/manifest.json`.
+The normal reviewed main-build publication workflow publishes the catalog.
