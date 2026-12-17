@@ -187,3 +187,23 @@ def test_release_master_uses_official_release_sysroot():
     result = m.check([image], reader)
     assert calls == ['http://sw-web.eng.sima.ai/deb/release', 'https://repo.sima.ai/elxr/deb/release']
     assert all(result['builds'][0][where]['status'] == 'available' for where in ('internal', 'external'))
+
+
+def test_missing_image_report_is_a_noop(tmp_path, monkeypatch, capsys):
+    report = tmp_path / 'sysroot-readiness.json'
+    report.write_text('{"builds": []}')
+    def no_requests(*args, **kwargs):
+        raise AssertionError('index requested')
+    monkeypatch.setattr(m, 'urlopen', no_requests)
+    monkeypatch.setattr('sys.argv', ['check', '--image-report', str(tmp_path / 'result.json'), '--report', str(report)])
+    m.main()
+    assert not report.exists()
+    assert 'no published image results to check' in capsys.readouterr().out
+
+
+def test_malformed_image_report_still_fails(tmp_path, monkeypatch):
+    image_report = tmp_path / 'result.json'
+    image_report.write_text('not json')
+    monkeypatch.setattr('sys.argv', ['check', '--image-report', str(image_report), '--report', str(tmp_path / 'out.json')])
+    with pytest.raises(ValueError):
+        m.main()

@@ -3,6 +3,8 @@ import hashlib
 import importlib.util
 import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -297,6 +299,24 @@ def test_no_image_resets_stability_and_does_not_block_other_builds(s3, tmp_path)
     assert mirror(source, s3, True, readiness=readiness) is None
     assert not (readiness.root / f'{name(2)}.json').exists()
     assert (readiness.root / f'{name(1)}.json').exists()
+
+
+def test_all_pending_run_without_stored_manifests_skips_sysroot_check(s3, tmp_path):
+    report = tmp_path / 'result.json'
+    report.write_text('{"result":"Published","versions":["old"]}')
+    source = Source([1, 2])
+    readiness = m.BuildReadiness(tmp_path / 'readiness', clock=lambda: 0)
+    assert mirror(source, s3, True, report_path=report, readiness=readiness) is None
+    assert not report.exists() and source.downloads == []
+    assert m.read_json(s3, m.PREFIX + 'index.json') is None
+    readiness_report = tmp_path / 'sysroot-readiness.json'
+    readiness_report.write_text('{"builds": []}')
+    checker = Path(__file__).parents[2] / 'scripts/check-firmware-sysroots.py'
+    result = subprocess.run([sys.executable, str(checker), '--image-report', str(report),
+                             '--report', str(readiness_report)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert 'no published image results to check' in result.stdout
+    assert not readiness_report.exists()
 
 
 def test_checksum_change_restarts_stability_timer(tmp_path):
