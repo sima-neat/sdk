@@ -158,3 +158,42 @@ test('sidebar Insight lookup keeps offline resolution and a hard process deadlin
   assert.equal(calls[0].options.killSignal, 'SIGKILL');
   assert.equal(calls[0].uiOptions.showError, false);
 });
+
+test('DevKit SSH action depends on SSH reachability, not ICMP', async () => {
+  const source = fs.readFileSync(require.resolve('../src/extension'), 'utf8');
+  const reach = {ping: false, port: true, ssh: true};
+  const calls = [];
+  const context = {
+    getDevKitSyncConfig: async () => ({host: '192.0.2.10', user: 'sima', port: '22'}),
+    canPingHost: async () => reach.ping,
+    isSshPortReachable: async () => reach.port,
+    canSshHost: async () => { calls.push('ssh'); return reach.ssh; }
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('async function getDevKitSyncState('),
+    source.indexOf('async function getDevKitSyncConfig(')), context);
+  let state = await context.getDevKitSyncState();
+  assert.equal(state.online, true);
+  assert.equal(state.disabled, false);
+  assert.equal(state.buttonLabel, 'SSH to DevKit');
+  assert.equal(state.detail, '(ICMP blocked; SSH port reachable)');
+  reach.ping = true;
+  state = await context.getDevKitSyncState();
+  assert.equal(state.online, true);
+  assert.equal(state.detail, '');
+  assert.deepEqual(calls, []);
+  reach.port = false;
+  state = await context.getDevKitSyncState();
+  assert.equal(state.online, true);
+  assert.deepEqual(calls, ['ssh']);
+  reach.ssh = false;
+  state = await context.getDevKitSyncState();
+  assert.equal(state.online, false);
+  assert.equal(state.disabled, true);
+  assert.equal(state.status, 'DevKit 192.0.2.10 is unreachable');
+  reach.ping = false;
+  calls.length = 0;
+  state = await context.getDevKitSyncState();
+  assert.equal(state.online, false);
+  assert.deepEqual(calls, []);
+});

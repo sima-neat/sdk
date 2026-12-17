@@ -520,7 +520,13 @@ async function getDevKitSyncState() {
     };
   }
 
-  if (!await canPingHost(host) || !await canSshHost(host, config.user, config.port)) {
+  // Probe ICMP and the SSH port together so a powered-off DevKit is reported quickly. An open
+  // port is enough; the full SSH chain runs only when ping answers but the port probe did not.
+  const [pingOk, portOk] = await Promise.all([
+    canPingHost(host),
+    isSshPortReachable(host, config.port)
+  ]);
+  if (!portOk && (!pingOk || !await canSshHost(host, config.user, config.port))) {
     return {
       host,
       user: config.user,
@@ -540,7 +546,7 @@ async function getDevKitSyncState() {
     online: true,
     buttonLabel: "SSH to DevKit",
     status: "DevKit online, click to SSH to the DevKit",
-    detail: "",
+    detail: pingOk ? "" : "(ICMP blocked; SSH port reachable)",
     disabled: false
   };
 }
