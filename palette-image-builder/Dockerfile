@@ -9,8 +9,8 @@
 # Customers pull the published image; see docs/palette-image-builder.md.
 ARG BASE_IMAGE=elxrlinux/elxr@sha256:922b153fccfe20337d71586dc9a6823cbe4cf0769ecec431279c662029814058
 # Stages: pib-deps (PIB without its build identity, with the tools pib package builds the kernel
-# with installed before any per-commit input), pib-package-tools (sbp itself, when the pinned
-# upstream commit carries it, and its set-up), then pib, which adds only the per-commit build
+# with installed before any per-commit input), pib-package-tools (sbp itself and its set-up),
+# then pib, which adds only the per-commit build
 # identity, so the layers before it stay cached across commits. pib is the last stage, so a
 # plain docker build gives it.
 FROM ${BASE_IMAGE} AS pib-deps
@@ -44,6 +44,7 @@ RUN printf 'Package: *\nPin: origin mirror.elxr.dev\nPin-Priority: 900\n' \
         python3-rucksack \
         python3-stevedore \
         python3-yaml \
+        python3-cryptography \
         python3-rich \
         python3-apt \
 # Rootfs bootstrap: mmdebstrap runs arm64 maintainer scripts under
@@ -116,6 +117,13 @@ RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
         $cross && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
+# aictool encrypts securepalette's tRoot with the customer's keys (pib build). It is a 32-bit
+# x86 program the customer supplies (PIB_AICTOOL); libc6-i386 is its only dependency.
+RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+        apt-get update && apt-get install -y --no-install-recommends libc6-i386 && \
+        apt-get clean && rm -rf /var/lib/apt/lists/*; \
+    fi
+
 # The release this image builds (pib refuses an image.yaml for another) and its eLxr
 # suite; the image configs include both files.
 COPY RELEASE /etc/pib-release
@@ -124,32 +132,33 @@ RUN CODENAME="$(cat /etc/pib-codename)" && \
     python3 -c 'import re, sys; sys.exit(not re.fullmatch(r"[a-z][a-z0-9]*", sys.argv[1]))' "$CODENAME" || \
     { echo "CODENAME must hold one suite name such as agate, not '$CODENAME'" >&2; exit 1; }
 
-# Download standard Python dependencies with exact wheel hashes. SiMa Pasha and
+# Standard Python dependencies with exact wheel hashes; SiMa Pasha and
 # elxr-config use commit-pinned URLs and checksums recorded in deps/artifacts.json.
-# Downloaded binaries exist only in this build layer, never in the SDK Git tree.
-# The image configs leave out configs/packages/, sbp's package configs: pib-package-tools
-# fetches those with sbp (below), and pib init must not copy them into workspaces.
 RUN --mount=type=bind,source=deps,target=/tmp/deps \
-    python3 /tmp/deps/fetch-artifacts.py --destination /tmp/pib-artifacts \
-        --release "$(cat /etc/pib-release)" --codename "$(cat /etc/pib-codename)" && \
+    python3 /tmp/deps/fetch-artifacts.py --destination /tmp/dist --release "$(cat /etc/pib-release)" && \
     pip install --no-cache-dir --break-system-packages --ignore-installed \
         --index-url https://pypi.org/simple --only-binary=:all: --require-hashes \
         -r /tmp/deps/debsbom-requirements.txt && \
     pip install --no-cache-dir --no-deps --break-system-packages \
-        /tmp/pib-artifacts/pasha-$(cat /etc/pib-release)-py3-none-any.whl && \
+        /tmp/dist/pasha-$(cat /etc/pib-release)-py3-none-any.whl && \
     mkdir -p /usr/share/pib/elxr-config && \
-    tar -xzf /tmp/pib-artifacts/elxr-config-1.1.0-elxr14.tar.gz \
+    tar -xzf /tmp/dist/elxr-config-1.1.0-elxr14.tar.gz \
         -C /usr/share/pib/elxr-config --strip-components=1 --exclude='esp.img' && \
-    cp -a /tmp/pib-artifacts/upstream/configs /tmp/pib-artifacts/upstream/files \
-        /tmp/pib-artifacts/upstream/scripts /usr/share/pib/ && \
-    rm -rf /tmp/pib-artifacts /usr/share/pib/configs/packages && \
+    rm -rf /tmp/dist && \
     python3 -c "from importlib.metadata import entry_points; \
 missing = {'bootstrap.mmdebstrap', 'image.compress', 'image.raw', 'installer.disk.lvm', \
 'installer.disk.lvm.teardown', 'installer.disk.parted', 'simaai.bootloader', \
 'simaai.swupdate', 'utils.run_shell'} - set(entry_points(group='pasha.modules').names); \
 assert not missing, f'pasha wheel lacks modules: {sorted(missing)}'"
 
-# SiMa.ai apt key from the pinned upstream checkout, checked by fingerprint; then the
+# Image configs without configs/packages/ (pib init copies them into workspaces), their files
+# and helpers; drop the group/other write a runner's umask may leave.
+COPY elxr/configs/images/ /usr/share/pib/configs/images/
+COPY elxr/files/ /usr/share/pib/files/
+COPY elxr/scripts/ /usr/share/pib/scripts/
+RUN chmod -R go-w /usr/share/pib/configs /usr/share/pib/files /usr/share/pib/scripts
+
+# SiMa.ai apt key from the image configs, checked by fingerprint; then the
 # date of its signed InRelease, the entrypoint's SOURCE_DATE_EPOCH.
 RUN cp /usr/share/pib/configs/images/files/simaai-public.asc /tmp/simaai-public.asc && \
     export GNUPGHOME="$(mktemp -d)" && \
@@ -205,29 +214,24 @@ CMD ["pib", "--help"]
 # sbp's settings are made at run time by sbp/setup.sh, never as ENV here: pib build reads several
 # of the same names.
 FROM pib-deps AS pib-package-tools
-# sbp itself (pkgbuild/) and its package configs (configs/packages/) come from the
-# swsoc-simaai-elxr-doc commit deps/artifacts.json pins, the one the image configs come from, into
-# /usr/share/pib/sbp-src, when that commit carries them. pib package uses them unless
-# PIB_PKGBUILD_SRC names a checkout to use instead (an image built from a commit without them
-# needs one). The check below starts sbp and imports all of its modules: sbp loads its build
-# modules only when a build asks.
-RUN --mount=type=bind,source=deps,target=/tmp/deps \
-    python3 /tmp/deps/fetch-artifacts.py --sbp /usr/share/pib/sbp-src
-COPY --chmod=644 sbp/distributions.in sbp/nginx.conf.in sbp/90-pib-sbp.pref sbp/sources.json \
+# sbp and its package configs from elxr/, unless PIB_PKGBUILD_SRC names another checkout.
+# sbp loads its build modules only when a build asks, so the check below imports them all.
+COPY elxr/pkgbuild/ /usr/share/pib/sbp-src/pkgbuild/
+COPY elxr/configs/packages/ /usr/share/pib/sbp-src/configs/packages/
+COPY --chmod=644 sbp/distributions.in sbp/nginx.conf.in sbp/90-pib-sbp.pref \
      /usr/share/pib/sbp/
 COPY --chmod=755 sbp/setup.sh /usr/local/lib/pib/sbp-setup
 COPY --chmod=755 sbp/sbp /usr/local/bin/sbp
-RUN python3 -c "import apt, click, graphviz, omegaconf, rich, yaml" && \
+RUN chmod -R go-w /usr/share/pib/sbp-src && \
+    python3 -c "import apt, click, graphviz, omegaconf, rich, yaml" && \
     for tool in dot dpkg-buildpackage dch dh fakeroot reprepro nginx bc bison flex; do \
         command -v "$tool" >/dev/null || { echo "pib-package-tools: $tool is missing" >&2; exit 1; }; \
     done && \
-    if [ -d /usr/share/pib/sbp-src ]; then \
-        PYTHONDONTWRITEBYTECODE=1 sbp --help >/dev/null || \
-            { echo "pib-package-tools: the pinned commit's sbp does not start" >&2; exit 1; }; \
-        PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/usr/share/pib/sbp-src/pkgbuild python3 -c \
-            'import importlib, pkgutil, sbp; [importlib.import_module(m.name) for m in pkgutil.walk_packages(sbp.__path__, "sbp.")]' || \
-            { echo "pib-package-tools: the pinned commit's sbp modules do not import" >&2; exit 1; }; \
-    fi
+    { PIB_PACKAGE_SETUP=1 PYTHONDONTWRITEBYTECODE=1 sbp --help >/dev/null || \
+        { echo "pib-package-tools: sbp does not start" >&2; exit 1; }; } && \
+    { PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/usr/share/pib/sbp-src/pkgbuild python3 -c \
+        'import importlib, pkgutil, sbp; [importlib.import_module(m.name) for m in pkgutil.walk_packages(sbp.__path__, "sbp.")]' || \
+        { echo "pib-package-tools: sbp's modules do not import" >&2; exit 1; }; }
 
 # ---- pib: the build identity, last, so new commits retain the layers above ---------------------
 # The SDK-style version and revision, and the launcher to extract from the pulled image (no

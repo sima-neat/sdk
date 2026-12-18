@@ -32,6 +32,7 @@ pib doctor
 |---|---|---|
 | `PIB_IMAGE` | Усі команди | Замінити встановлений контейнер образом із явним тегом або дайджестом. |
 | `PIB_CREDENTIALS` | `pib build` | Файл хешів паролів `root:<hash>` і `sima:<hash>`. Без нього нові образи блокують обидва паролі; наявні плати можуть зберігати облікові дані в постійному оверлеї. |
+| `PIB_AIC_LICENSE`, `PIB_AICTOOL`, `PIB_AIC_HW_CFG`, `PIB_AIC_SW_CFG`, `PIB_AIC_APP_CFG` | `pib build` (securepalette) | Ваш файл ліцензії `aictool` (`dss_semc_aic.lic`), який SiMa.ai не розповсюджує, а також ваш `aictool` і його файли конфігурації (`dss_semc_aic_hw.cfg`, `dss_semc_aic_sw.cfg`, `dss_semc_aic_sw_app_0.cfg`), які SiMa.ai надає лише за NDA. Для перешифрування захищеного tRoot без `--dev` потрібні всі п'ять. |
 | `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | Зовнішні ключ і сертифікат підпису. Ключ може бути URI `pkcs11:`. Типові значення беруться з конфігурації проєкту; сертифікат має утворювати ланцюжок до довіреного CA (certificate authority) образу. |
 | `PIB_CONFIGS` | `pib init` | Додатково: зовнішній каталог конфігурацій замість вбудованих. |
 | `PIB_PCSCD_DIR` | Команди підпису | Каталог сокета pcscd, типово `/run/pcscd`. Сокет має бути доступний Linux-контейнеру. |
@@ -64,6 +65,8 @@ pib build --sign
 | `pib keys init --cn NAME` | Створити CA, сертифікат SWU (software update package) та ключі підписування Debian |
 | `pib keys renew --cn NAME` | Оновити сертифікат із тим самим CA |
 | `pib keys fit` | Створити пару ключів для підписування FIT-образів ядра, які збирає `pib package` |
+| `pib keys rot` | Створити ROT-ключ, яким ATF підписує `fip.bin` і на який спирається tRoot securepalette |
+| `pib keys troot` | Створити ключ шифрування tRoot для securepalette (той, що прошивається в eFuse плати) і ключ образу |
 | `pib package -p linux` | Зібрати ядро, а також пакети модулів ядра для palette, у `custom-debs/` |
 | `pib sign-debs` / `pib verify-debs` | Підписати/перевірити локальні Debian-пакети |
 | `pib build [--sign] [--supplier NAME]` | Зібрати, за потреби підписати й перевірити |
@@ -158,7 +161,56 @@ systemctl --root="$1" enable my-app.service
 
 Власні Debian-пакети потребують відокремлених підписів, які приймає `debs.key` у `image.yaml`. `pib sign-debs` використовує створений ключ Debian. Для наявного ключа GPG експортуйте відкритий ключ у `keys/debs-signing.asc`, підпишіть пакети зовнішніми інструментами та виконайте `pib verify-debs` перед збиранням.
 
-Для ядра зберігайте назву пакета випуску з `configs/images/image-params.yaml`. PIB вибирає це ядро автоматично; воно має бути єдиним установленим. `pib package` збирає такі пакети ядра з вихідного коду ядра SiMa або з вашого; див. [Збирання ядра](#building-the-kernel). Локальні пакети заміни tRoot, ATF (Arm Trusted Firmware) і U-Boot відхиляються. U-Boot у пакеті має відповідати копії у `fip.bin`.
+Для ядра зберігайте назву пакета випуску з `configs/images/image-params.yaml`. PIB вибирає це ядро автоматично; воно має бути єдиним установленим. `pib package` збирає такі пакети ядра з вихідного коду ядра SiMa або з вашого; див. [Збирання ядра](#building-the-kernel).
+
+### Власне завантажувальне мікропрограмне забезпечення
+
+Можна завантажуватися з U-Boot і ATF (Arm Trusted Firmware), зібраними з вашими власними ключами: покладіть готові пакети `u-boot-<target>` і `atf-<target>` у `custom-debs/` та підпишіть їх `pib sign-debs`, як будь-який власний пакет, або зберіть їх за допомогою `pib package` (нижче).
+
+- Власному U-Boot потрібен власний ATF, зібраний разом із ним: плата запускає U-Boot із `fip.bin` ATF, а `/boot/u-boot.bin` в образі має бути цією копією.
+- tRoot завжди береться з репозиторію SiMa.ai; власний пакет tRoot відхиляється, крім `troot-<target>-pib` для securepalette (див. нижче).
+- `securepalette` теж їх приймає. Його tRoot завантажує лише `fip.bin`, підписаний ROT-ключем, на який він спирається (`/boot/secure/rotpk.hash`); інший `pib build` відхиляє.
+
+#### securepalette на ваших ключах
+
+Без `--dev` `pib build` переводить захищений tRoot від SiMa.ai на ваші ключі. Покладіть пакет SiMa.ai `troot-<target>-pib` того ж випуску, що й `troot-<target>-secure`, який встановлює образ, у `custom-debs/`, підпишіть його `pib sign-debs`, вкажіть у `PIB_AIC_LICENSE` ваш файл ліцензії `aictool`, у `PIB_AICTOOL` — ваш `aictool`, а в `PIB_AIC_HW_CFG`, `PIB_AIC_SW_CFG` і `PIB_AIC_APP_CFG` — його `dss_semc_aic_hw.cfg`, `dss_semc_aic_sw.cfg` і `dss_semc_aic_sw_app_0.cfg`, і один раз створіть ключі:
+
+```bash
+pib keys rot      # keys/rot-key.pem: ATF signs fip.bin with it
+pib keys troot    # keys/troot-encryption.key and keys/troot-image.key
+```
+
+Пакет `troot-<target>-secure` з репозиторію SiMa.ai містить перелік sha256 усіх файлів відповідного `troot-<target>-pib`. pib перед перешифруванням звіряє пакет із цим переліком і зупиняється за будь-якої розбіжності або якщо встановлений пакет переліку не має.
+
+Збирання записує хеш відкритого ключа `rot-key.pem` у незашифрований захищений boot0, шифрує boot0 ключем образу, а завантажувальний запис, що містить ключ образу, — ключем шифрування, щоразу з новим випадковим IV (ніколи не фіксованими IV SiMa.ai). Воно замінює встановлені `boot0.be`, `troot_blob.be` і `rotpk.hash`, а маніфест позначає boot0 як перешифрований, із файлом пакета та його sha256. `out/<target>-tftp-boot-securepalette/troot_blob.be` — це образ для SPI-NOR. Якщо пакета або ключа бракує, `pib build` зупиняється ще до збирання. Наприкінці збирання він відхиляє власні ключі ROT, eFuse та образу SiMa.ai, пакет, що не збігається з переліком, і пакет іншого випуску.
+
+boot0 також містить власний ATF образу: збирання копіює `/boot/bl1.bin` і `/boot/fip.bin` в області BL1 і FIP boot0. Воно перевіряє `fip.bin` так само, як BL1 і BL2: кожен сертифікат у ланцюжку від `rot-key.pem` і кожен образ за хешем, який підписує його сертифікат. Воно зупиняється, якщо перевірка не проходить або якщо будь-який із файлів порожній чи завеликий для своєї області.
+
+- Перш ніж плата завантажить цей tRoot, в її eFuse має бути прошитий `troot-encryption.key`. Прошивання eFuse — окремий заводський крок; pib його не виконує.
+- Прошивайте eFuse і записуйте `troot_blob.be` у SPI-NOR за один сеанс, без скидання між ними.
+- Після прошивання eFuse плата більше не завантажує стандартний tRoot, пакети оновлень і образи відновлення SiMa.ai, а також пакет `--dev`, boot0 якого містить ключі SiMa.ai.
+- Зберігайте `troot-encryption.key` і `troot-image.key` впродовж усього життя продукту: плата з прошитим eFuse завантажує лише tRoot, зашифрований ними, а оновлення зберігають її завантажувальний запис. `rot-key.pem` можна замінити пізнішим збиранням і оновленням. `pib keys` ніколи їх не перезаписує.
+- Одного лише ключа образу досить, щоб зібрати boot0, який приймуть ваші плати, бо оновлення замінюють boot0 і зберігають завантажувальний запис: захищайте його так само, як ключ eFuse.
+- Файли ключів у `keys/` не зашифровані: тримайте робочий простір на хості, який ви контролюєте, і робіть резервні копії ключів.
+- `--dev` залишає tRoot і ключі SiMa.ai.
+- Перешифрування потребує хоста x86-64: `aictool`, інструмент шифрування, — 32-бітна програма x86. `pib build` запускає лише ті `aictool`, файл ліцензії та файли конфігурації, з якими його перевірено, і відкидає з файлів конфігурації рядки `PKf` та `IK`, щоб використати ваші ключі; лаунчер монтує ваші копії лише для читання.
+
+#### Збирання U-Boot і ATF
+
+`pib package` збирає U-Boot з вашим ключем FIT, а ATF — з ключем ROT. `fip.bin` ATF містить U-Boot як BL33, тому `-p atf` спочатку збирає U-Boot у тому самому запуску. Вони збираються з комітів випуску 3.0 репозиторіїв `https://github.com/SiMa-ai/sima-ai-uboot.git` і `https://github.com/SiMa-ai/soc-simaai-atf.git`, закріплених через `commit-id` у їхніх рецептах (поруч із рецептом ядра в конфігураціях пакетів), а не з рухомої гілки `master`: код, який бачить ваші ключі, — це код, що пройшов рецензування. Для збирання потрібно:
+
+| Що | Де |
+|---|---|
+| `fit-signing.key`, `fit-signing.crt` (`pib keys fit`) | `<workspace>/keys/`; U-Boot містить відкритий ключ |
+| `rot-key.pem`, незашифрований закритий ключ ECDSA P-384 (`pib keys rot`) | `<workspace>/keys/`; він підписує `fip.bin` |
+
+```bash
+pib keys fit
+pib keys rot
+pib package -p linux,atf
+```
+
+Файли `.deb` з’являються в `custom-debs/`.
 
 Власні `swu.description` та `swu.script` можуть замінювати інструкції оновлення. Спочатку скопіюйте типові файли випуску з `configs/images/files/`. Збережіть шаблони сумісності версії/апаратури, хеші й обов’язкові компоненти завантаження/SBOM (software bill of materials). Перевіряйте зміни на платі, яку можна відновити: сценарії виконуються на ній під час установлення.
 
@@ -166,7 +218,7 @@ systemctl --root="$1" enable my-app.service
 
 ## Збирання ядра
 
-`pib package` збирає ядро Modalix із публічного вихідного коду ядра SiMa або з вашого власного за допомогою вбудованих інструментів збирання пакетів і розміщує Debian-пакети ядра в `custom-debs/`. Для проєктів palette він також перезбирає для цього ядра пакети модулів ядра, що входять до образів palette: smifb і lttng-modules. Образ PIB містить інструментарій крос-компіляції для ARM64, який використовують ці збирання, тому образ більший приблизно на 0.6 GB.
+`pib package` збирає ядро Modalix із публічного вихідного коду ядра SiMa або з вашого власного за допомогою вбудованих інструментів збирання пакетів і розміщує Debian-пакети ядра в `custom-debs/`. Для проєктів palette і securepalette він також перезбирає для цього ядра пакети модулів ядра, що входять до образів palette: smifb і lttng-modules. Для `securepalette` збирайте їх разом: `pib package -p linux,u-boot,atf`, адже U-Boot має вимагати FIT-ключ ядра. Образ PIB містить інструментарій крос-компіляції для ARM64, який використовують ці збирання, тому образ більший приблизно на 0.6 GB.
 
 ```bash
 pib keys fit
@@ -254,19 +306,14 @@ chmod 600 overlay/root/.ssh/authorized_keys
 ```bash
 BOARD=192.0.2.10
 SWU=out/your-image.swu
-scp "$SWU" keys/ca.crt "sima@$BOARD:/tmp/"
-ssh -t "sima@$BOARD" sudo swupdate -i "/tmp/$(basename "$SWU")" \
-  -k /tmp/ca.crt -e update,full
-ssh -t "sima@$BOARD" sudo reboot
+sima-cli update "$SWU" --ip "$BOARD" --signing-cert keys/ca.crt --reboot
 ```
 
 
 Для наступних оновлень плата використовує встановлений CA і політику версій:
 
 ```bash
-scp "$SWU" "sima@$BOARD:/tmp/"
-ssh -t "sima@$BOARD" sudo simaai-update "/tmp/$(basename "$SWU")" -e update,full
-ssh -t "sima@$BOARD" sudo reboot
+sima-cli update "$SWU" --ip "$BOARD" --reboot
 ```
 
 

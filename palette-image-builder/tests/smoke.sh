@@ -93,8 +93,9 @@ else
 fi
 "$pib" sign-debs
 "$pib" verify-debs
-phase image-build "$pib" build --sign --supplier 'PIB CI Test Only'
-"$pib" verify
+phase image-build "$pib" build --supplier 'PIB CI Test Only'
+"$pib" sign
+"$pib" verify --ca keys/ca.crt
 inspector=inspect-payload.py
 [[ "$example" != neat-minimal ]] || inspector=inspect-neat-payload.py
 # Inspect the signed payload without mounting it or using devices.

@@ -1,0 +1,42 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: sbp
+Upstream-Contact: SiMa.ai Technologies, Inc. <support@sima.ai>
+Source: https://github.com/sima-neat/sdk
+
+Files: *
+Copyright: 2026 SiMa.ai Technologies, Inc.
+License: Apache-2.0
+
+Files: sbp/utils.py sbp/log.py
+Copyright: 2024-2025 Wind River Systems, Inc.
+           2026 SiMa.ai Technologies, Inc.
+License: Apache-2.0
+Comment: Partly from Wind River's pasha (pasha/utils.py, pasha/log.py); log.py's
+ setup_log follows rucksack's logging set-up.
+
+Files: sbp/cli.py
+Copyright: 2024 Wind River Systems, Inc.
+           2026 SiMa.ai Technologies, Inc.
+License: Apache-2.0
+Comment: Partly from Wind River's rucksack (https://gitlab.com/elxr/tools/rucksack:
+ rucksack/cmd/build.py, rucksack/cmd/options.py and rucksack/cmd/__init__.py),
+ some of it by way of SiMa.ai's rucksack patch (package.py, packageoptions.py).
+
+Files: sbp/build.py
+Copyright: 2024-2025 Wind River Systems, Inc.
+           2026 SiMa.ai Technologies, Inc.
+License: Apache-2.0
+Comment: Partly from Wind River's rucksack (https://gitlab.com/elxr/tools/rucksack:
+ rucksack/build.py).
+
+Files: sbp/modules/base.py
+Copyright: 2024 Wind River Systems, Inc.
+           2026 SiMa.ai Technologies, Inc.
+License: Apache-2.0
+Comment: From Wind River's pasha (pasha/modules/base.py).
+
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0 (the "License"); you may not
+ use this file except in compliance with the License. The full text is in the
+ LICENSE file next to debian/, and on Debian systems in
+ /usr/share/common-licenses/Apache-2.0.

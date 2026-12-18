@@ -3,7 +3,7 @@
 Runs as root like every pib command, after sbp/setup.sh (the entrypoint runs it first) has prepared
 sbp's local repo, apt sources and git's URL maps (and exported sbp's settings for this process only).
 The launcher gives it the workspace read-only except custom-debs/, and of keys/ only the kernel
-FIT key pair. For now it builds the kernel and the kernel-module packages palette images carry.
+FIT key pair, plus the ROT key for ATF. It builds the kernel, its module packages, U-Boot and ATF.
 The kernel source is the user's to choose: SiMa.ai's public repository by default, a fork
 (PIB_KERNEL_URL) or a repository on the host (PIB_KERNEL_SRC).
 """
@@ -24,9 +24,7 @@ import yaml
 
 from pib import cli
 
-SOURCES = Path("/usr/share/pib/sbp/sources.json")  # default sources (sbp/sources.json)
-# sbp and its package configs from the swsoc-simaai-elxr-doc commit deps/artifacts.json pins, when it
-# carries them (deps/fetch-artifacts.py --sbp, with the files below and a SOURCE line naming it)
+# The image's own sbp and package configs (elxr/pkgbuild, elxr/configs/packages)
 BAKED_SRC = Path("/usr/share/pib/sbp-src")
 SBP_FILES = ("pkgbuild/sbp/cli.py", "configs/packages/packages.yaml")
 ARM64_LOADER = "/lib/ld-linux-aarch64.so.1"
@@ -43,9 +41,10 @@ BRANCH_LINE = re.compile(r"^ +branch: .*\n", re.M)  # in a pinned config: only c
 # -p entries pib package accepts -> component. sbp matches -p as a substring of package names, so
 # pib package passes sbp the full config name instead of the user's text.
 ALIASES = {"linux": "linux", "kernel": "linux", "smifb": "smifb", "lttng": "lttng",
-           "lttng-modules": "lttng"}
+           "lttng-modules": "lttng", "u-boot": "uboot", "uboot": "uboot", "atf": "atf"}
 MODULES = ("smifb", "lttng")  # out-of-tree kernel modules: built against the kernel's headers
-WITH_MODULES = ("palette",)   # flavors whose images carry them (simaai-palette-<target>)
+WITH_MODULES = ("palette", "securepalette")  # flavors whose images carry them (simaai-palette-<target>)
+BOOT = ("uboot", "atf")       # in build order: ATF's fip.bin packs the U-Boot built before it
 # The Maintainer of the kernel packages built here (sbp/setup.sh's DEBFULLNAME, which the kernel's
 # packaging takes): it tells pib package's kernels from SiMa.ai's in custom-debs/ (kernel_floor).
 BUILT_HERE = "PIB local build"
@@ -55,18 +54,22 @@ usage: pib package -p PACKAGES [-t TASKS] [--dry-run] [--debug] [--no-ccache]
        pib package --list [--debug]
 
 Build SiMa.ai packages with sbp, SiMa.ai's package builder, and put the .debs in custom-debs/;
-then run pib sign-debs and pib build. The kernel FIT is signed with keys/fit-signing.key: make
-it once with pib keys fit.
+then run pib sign-debs and pib build. The kernel FIT is signed with keys/fit-signing.key (make
+it once with pib keys fit); U-Boot carries its public half. keys/rot-key.pem (an unencrypted
+secp384r1 key) signs ATF's fip.bin.
 
 PACKAGES   comma-separated: linux (the kernel), smifb, lttng (kernel-module packages, built
-           against that kernel; palette workspaces get them with linux, always rebuilt
-           when the kernel changes; asked for alone, against the kernel pib package put
-           in this workspace's custom-debs/)
+           against that kernel; palette and securepalette workspaces get them with linux,
+           always rebuilt when the kernel changes; asked for alone, against the kernel pib
+           package put in this workspace's custom-debs/), u-boot, atf (always rebuilt; atf
+           builds u-boot too, since its fip.bin carries that U-Boot). By default linux
+           builds SiMa.ai's simaai-linux master (GitHub); u-boot and atf build the
+           sima-ai-uboot and soc-simaai-atf commits their recipes pin
 --list     list the packages sbp's package configs define and their build state; builds nothing
 -t TASKS   sbp tasks for the kernel, e.g. clean+ (default: what has not run yet)
 --kernel-url URL
            https URL of the kernel's git repository, e.g. your fork of SiMa.ai's (default:
-           https://github.com/SiMa-ai/simaai-linux.git, sbp/sources.json). The volume keeps a
+           https://github.com/SiMa-ai/simaai-linux.git, kernel/linux.yaml). The volume keeps a
            copy of it: the first build downloads all of it, later ones only what is new
 --kernel-ref REF
            branch or full commit of the kernel to build (default: master, or the branch
@@ -78,9 +81,8 @@ PACKAGES   comma-separated: linux (the kernel), smifb, lttng (kernel-module pack
            leave custom-debs/, so the image falls back to SiMa.ai's
 
 Environment (set on the host; the launcher passes them):
-  PIB_PKGBUILD_SRC     a checkout of swsoc-simaai-elxr-doc or swsoc-elxr with pkgbuild/ (sbp)
-                       and configs/packages/, used instead of the image's own while it is set;
-                       needed only with an image that carries none
+  PIB_PKGBUILD_SRC     a checkout with pkgbuild/ (sbp) and configs/packages/ (such as
+                       swsoc-elxr), used instead of the image's own while it is set
   PIB_KERNEL_SRC       your kernel: a git repository on the host (a checkout or a bare one),
                        for a private repository or commits not pushed anywhere (the container
                        gets no credentials). Only its git directory is mounted, read-only; it
@@ -91,7 +93,7 @@ Environment (set on the host; the launcher passes them):
   PIB_KERNEL_REF       --kernel-ref for every run
   PIB_GIT_MIRRORS      directory of bare git mirrors (<name>.git), read-only; each stands in for
                        SiMa.ai's private repository of that name on Bitbucket (the container
-                       gets no credentials). GitHub repositories are always fetched from GitHub
+                       gets no credentials), and for the .git URL it was cloned from (GitHub too)
   PIB_PACKAGE_JOBS     parallel jobs (default: CPUs, fewer when memory is short)
   PIB_CCACHE_SIZE      ccache size on the volume (default 5G)
   PIB_PACKAGE_VOLUME   Docker volume for sbp's work tree, local repo and ccache (default
@@ -141,7 +143,7 @@ def parse(argv):
                     "name the packages instead")
         name = ALIASES.get(re.sub(r"-modalix$", "", entry))
         if not name:
-            cli.die(f"pib package builds linux, smifb and lttng for now, not {entry!r}")
+            cli.die(f"pib package builds linux, smifb, lttng, u-boot and atf, not {entry!r}")
         if name not in picked:
             picked.append(name)
     a.picked = picked
@@ -174,42 +176,30 @@ def check_url(what, url):
                 "repository, clone it on the host and set PIB_KERNEL_SRC to the clone")
 
 
-def baked():
-    """Where this image's own sbp and package configs come from (BAKED_SRC/SOURCE: the repository
-    and commit), or None when the image carries none."""
-    if not all((BAKED_SRC / f).is_file() for f in SBP_FILES):
-        return None
-    source = (BAKED_SRC / "SOURCE").read_text().split() if (BAKED_SRC / "SOURCE").is_file() else []
-    return f"{source[0]} @ {source[1]}" if len(source) == 2 else str(BAKED_SRC)
-
-
 def source_tree():
     """The tree with sbp and configs/packages, and what to call it: the checkout PIB_PKGBUILD_SRC
-    names when it is set, else this image's own (BAKED_SRC), which the image carries when the
-    swsoc-simaai-elxr-doc commit it was built from has them."""
-    named, own = os.environ.get("PIB_PKGBUILD_SRC"), baked()
-    if named:
-        named = os.path.abspath(named)  # sbp itself runs in the volume's tree, not here
-        missing = [f for f in SBP_FILES if not (Path(named) / f).is_file()]
-        if missing:
-            cli.die(f"PIB_PKGBUILD_SRC: {named}/{missing[0]} not found: PIB_PKGBUILD_SRC must be a checkout "
-                    "of swsoc-simaai-elxr-doc or swsoc-elxr that carries sbp and its package configs"
-                    + (f", or unset it to use this image's own ({own})" if own else ""))
-        return Path(named), f"PIB_PKGBUILD_SRC ({named})" + (", not this image's own" if own else "")
-    if not own:
-        cli.die("this image does not carry sbp yet: the swsoc-simaai-elxr-doc commit it was built from "
-                "has no pkgbuild/ and configs/packages/. Set PIB_PKGBUILD_SRC to a checkout with both "
-                "(swsoc-simaai-elxr-doc or swsoc-elxr)")
-    return BAKED_SRC, f"this image's, from {own}"
+    names when it is set, else this image's own (BAKED_SRC)."""
+    named = os.environ.get("PIB_PKGBUILD_SRC")
+    if not named:
+        return BAKED_SRC, "this image's own"
+    named = os.path.abspath(named)  # sbp itself runs in the volume's tree, not here
+    missing = [f for f in SBP_FILES if not (Path(named) / f).is_file()]
+    if missing:
+        cli.die(f"PIB_PKGBUILD_SRC: {named}/{missing[0]} not found: PIB_PKGBUILD_SRC must be a checkout "
+                "that carries sbp and its package configs (such as swsoc-elxr), "
+                "or unset it to use this image's own")
+    return Path(named), f"PIB_PKGBUILD_SRC ({named}), not this image's own"
 
 
 def config_names(target):
-    return {"linux": f"linux-{target}", "smifb": f"smifb-{target}", "lttng": f"lttng-modules-{target}"}
+    return {"linux": f"linux-{target}", "smifb": f"smifb-{target}", "lttng": f"lttng-modules-{target}",
+            "uboot": f"u-boot-{target}", "atf": f"atf-{target}"}
 
 
 # Each component's sbp config, relative to configs/packages/ (its directory is its recipe).
 CONFIGS = {"linux": "kernel/linux.yaml", "smifb": "smifb/smifb.yaml",
-           "lttng": "lttng-modules/lttng-modules.yaml"}
+           "lttng": "lttng-modules/lttng-modules.yaml", "uboot": "u-boot/u-boot.yaml",
+           "atf": "atf/atf.yaml"}
 
 
 def scalar(value):
@@ -251,15 +241,9 @@ def set_source(path, name, target, branch, commit, url=None):
         cli.die(f"{path}: could not pin {name} to {' '.join(filter(None, (url, branch, commit)))}")
 
 
-def prepare_tree(src, target):
-    """A writable copy of configs/packages on the volume, with the sources of sbp/sources.json
-    pinned (for the kernel its repository and branch: pib package then pins the commit it
-    builds, resolve_kernel); sbp runs from it (its paths are relative to the tree root) and uses
-    the tool in src."""
-    sources = json.loads(SOURCES.read_text())
-    if (sources["release"], sources["codename"]) != (cli.container_release(), cli.container_codename()):
-        cli.die(f"sbp/sources.json pins sources for {sources['release']} {sources['codename']}, "
-                f"not this image's {cli.container_release()} {cli.container_codename()}")
+def prepare_tree(src):
+    """A writable copy of configs/packages on the volume, where resolve_kernel pins the kernel's
+    source; sbp runs from it (its paths are relative to the tree root) and uses the tool in src."""
     tree = work() / "tree"
     shutil.rmtree(tree, ignore_errors=True)
     shutil.copytree(src / "configs/packages", tree / "configs/packages", symlinks=True)
@@ -267,9 +251,7 @@ def prepare_tree(src, target):
     codename = (pk / "simaai-palette/codename").read_text().strip()
     if codename != cli.container_codename():
         cli.die(f"{src} builds for suite {codename!r}; this image is for {cli.container_codename()!r}")
-    for name, pin in sources["packages"].items():
-        set_source(pk / pin["config"], name, target, pin["branch"], pin.get("commit-id"), pin.get("url"))
-    return tree, sources
+    return tree
 
 
 BITBUCKET = re.compile(r"bitbucket\.org[:/]sima-ai/")  # SiMa.ai's, private: through a mirror only
@@ -343,7 +325,7 @@ def check_mirror(url):
     """SiMa.ai's Bitbucket repositories are private and the container has no credentials: they
     are served by a mirror on the host (PIB_GIT_MIRRORS), into which sbp/setup.sh rewrites
     their URLs, or not at all. Checked before anything asks Bitbucket. Returns the mirror, or None
-    for any other URL (GitHub URLs are never rewritten)."""
+    for any other URL (which reaches a mirror only if it is that mirror's origin, sbp/setup.sh)."""
     if not BITBUCKET.search(url):
         return None
     name = re.split(r"[/:]", url.rstrip("/"))[-1]
@@ -446,12 +428,12 @@ def git_map(env, url, path):
                 "GIT_CONFIG_COUNT": str(n + 1)})
 
 
-def kernel_choice(a, pin, config):
+def kernel_choice(a, default_url):
     """The kernel source asked for: (URL for sbp's config, branch or commit or None, the repository
-    on the host or None). SiMa.ai's repository by default (sbp/sources.json, else the config's own
-    URL); --kernel-url or PIB_KERNEL_URL name another, PIB_KERNEL_SRC one on the host (the
-    launcher mounts its git directory read-only and sbp/setup.sh maps the URL
-    PIB_KERNEL_SRC_URL to it), and --kernel-ref or PIB_KERNEL_REF a branch or commit.
+    on the host or None). default_url (kernel/linux.yaml's) by default; --kernel-url or
+    PIB_KERNEL_URL name another, PIB_KERNEL_SRC one on the host (the launcher mounts its git
+    directory read-only and sbp/setup.sh maps the URL PIB_KERNEL_SRC_URL to it), and
+    --kernel-ref or PIB_KERNEL_REF a branch or commit.
     The flags win over the variables."""
     url, ref = a.kernel_url, a.kernel_ref
     if url is None and os.environ.get("PIB_KERNEL_URL"):
@@ -462,7 +444,7 @@ def kernel_choice(a, pin, config):
         check_ref("PIB_KERNEL_REF", ref)
     local = os.environ.get("PIB_KERNEL_SRC")
     if not local:
-        return url or pin.get("url") or str((cli.read_yaml(config).get("options") or {}).get("url", "")), ref, None
+        return url or default_url, ref, None
     if url:
         cli.die("PIB_KERNEL_SRC and a kernel URL (--kernel-url, PIB_KERNEL_URL) exclude each "
                 "other: unset one")
@@ -482,16 +464,17 @@ def uncommitted_word(commit):
               f"they are not built, only commit {commit[:12]}; commit them to build them", flush=True)
 
 
-def resolve_kernel(a, tree, sources, names, target):
+def resolve_kernel(a, tree, names, target):
     """Pin the kernel's sbp config to its source and to the one commit this run builds. Returns
     (branch, commit, how messages name the source, (url, path sbp must clone it from) or None). A
     branch is looked up now and built at its tip, so a branch that moved since the last build is
     a new source (built from scratch, build_kernel). Each source is resolved in a repository on
     this machine: PIB_KERNEL_SRC, SiMa.ai's Bitbucket mirror, or the volume's copy of a remote
     repository; a dry run asks the remote instead of fetching it."""
-    pin = sources["packages"][names["linux"]]
-    config = tree / "configs/packages" / pin["config"]
-    url, ref, local = kernel_choice(a, pin, config)
+    config = tree / "configs/packages" / CONFIGS["linux"]
+    opts = cli.read_yaml(config).get("options") or {}
+    recipe_branch = str(opts.get("branch", ""))
+    url, ref, local = kernel_choice(a, str(opts.get("url", "")))
     clone_from = None
     if local:
         what = "PIB_KERNEL_SRC"
@@ -502,11 +485,11 @@ def resolve_kernel(a, tree, sources, names, target):
                         "one out, or name a branch or commit with --kernel-ref or PIB_KERNEL_REF")
             check_ref("the branch checked out in PIB_KERNEL_SRC", head)
             ref = head
-        branch, commit = resolve_in(local, what, ref, head or pin["branch"])
+        branch, commit = resolve_in(local, what, ref, head or recipe_branch)
         uncommitted_word(commit)
     else:
         what = url
-        ref = ref or pin["branch"]
+        ref = ref or recipe_branch
         mirror = check_mirror(url)
         if mirror:
             name = Path(mirror).name
@@ -514,12 +497,12 @@ def resolve_kernel(a, tree, sources, names, target):
             hint = (f"; refresh the mirror on the host: git -C <mirrors>/{name} remote update"
                     + (f" (its origin is {origin})" if origin else ""))
             branch, commit = resolve_in(mirror, f"the mirror {name}", ref,
-                                        head_branch(mirror, f"the mirror {name}") or pin["branch"], hint)
+                                        head_branch(mirror, f"the mirror {name}") or recipe_branch, hint)
         elif a.dry_run:
-            branch, commit = ask_remote(url, ref, pin["branch"])
+            branch, commit = ask_remote(url, ref, recipe_branch)
         else:
             clone_from = fetch_kernel_repo(url)
-            branch, commit = resolve_in(clone_from, url, ref, default_branch(url) or pin["branch"])
+            branch, commit = resolve_in(clone_from, url, ref, default_branch(url) or recipe_branch)
     set_source(config, names["linux"], target, branch, commit, url)
     return branch, commit, what, ((url, str(clone_from)) if clone_from else None)
 
@@ -561,6 +544,29 @@ def fit_key(ws):
     (keydir / "pib.key").symlink_to(key.resolve())
     (keydir / "pib.crt").symlink_to(crt.resolve())
     return {"FIT_SIGN_KEYDIR": str(keydir), "FIT_SIGN_KEYNAME": "pib"}
+
+
+def check_boot(tree, boot, src_name):
+    """U-Boot's and ATF's recipes and mirrors are there; checked before anything builds."""
+    listed = (tree / "configs/packages/packages-frequent.yaml").read_text()
+    for b in boot:
+        if not ((tree / "configs/packages" / CONFIGS[b]).is_file()
+                and re.search(rf"^- \$\{{package:{re.escape(CONFIGS[b])}[,}}]", listed, re.M)):
+            cli.die(f"sbp's package configs ({src_name}) have no {CONFIGS[b]} in packages-frequent.yaml: "
+                    "set PIB_PKGBUILD_SRC to a checkout that has U-Boot's and ATF's")
+        check_mirror(str((cli.read_yaml(tree / "configs/packages" / CONFIGS[b]).get("options") or {}).get("url", "")))
+
+
+def rot_key(ws):
+    """keys/rot-key.pem as ROT_KEY, which atf.yaml hands ATF's build to sign fip.bin."""
+    key = ws / "keys/rot-key.pem"
+    if not key.is_file():
+        cli.die("keys/rot-key.pem is missing: ATF signs fip.bin with your secp384r1 ROT key")
+    r = subprocess.run(["openssl", "pkey", "-in", key, "-noout", "-text", "-passin", "pass:"],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if r.returncode or "ASN1 OID: secp384r1" not in r.stdout:
+        cli.die("keys/rot-key.pem must be an unencrypted secp384r1 EC private key")
+    return {"ROT_KEY": str(key.resolve())}
 
 
 def jobs():
@@ -719,7 +725,7 @@ def headers_id(index, kernel):
 
 
 def wanted(index, picked, target, kernel):
-    """The repo entries of what was asked for: the kernel set, smifb, lttng; never -dbg."""
+    """The repo entries of what was asked for: the kernel set, smifb, lttng, U-Boot, ATF; never -dbg."""
     names = config_names(target)
     out = []
     for f in index:
@@ -730,7 +736,7 @@ def wanted(index, picked, target, kernel):
                 p in (kernel["Package"], kernel["Package"].replace("linux-image-", "linux-headers-", 1))
                 or p == "linux-libc-dev"):
             out.append(f)
-        elif any(p == names[m] for m in picked if m in MODULES):
+        elif any(p == names[m] for m in picked if m != "linux"):
             out.append(f)
     return out
 
@@ -972,11 +978,8 @@ def cmd_package(argv):
     else:
         cfg = cli.load_config(ws)
     target = cfg["target"]
-    if not a.list and cfg["base"] == "securepalette":
-        cli.die("securepalette images check the kernel FIT against SiMa.ai's U-Boot key, which a "
-                "kernel built here is not signed with; use minimal or palette")
     src, src_name = source_tree()
-    tree, sources = prepare_tree(src, target)
+    tree = prepare_tree(src)
     # sbp gets the environment without pib's own kernel settings: they are in the kernel's config.
     env = {k: v for k, v in os.environ.items() if not k.startswith("PIB_KERNEL_")}
     env["PIB_PKGBUILD_SRC"] = str(src)  # for the sbp wrapper (sbp/sbp)
@@ -992,15 +995,23 @@ def cmd_package(argv):
             picked += added
             print(f"pib: {cfg['base']} images carry the kernel modules smifb and lttng-modules: "
                   "they follow this kernel (--no-modules builds the kernel alone)")
+    if "atf" in picked and "uboot" not in picked:
+        picked.append("uboot")
+        print("pib: ATF's fip.bin carries U-Boot: building u-boot with it")
+    boot = [b for b in BOOT if b in picked]
     modules = [m for m in MODULES if m in picked]
     print(f"pib: sbp and its package configs: {src_name}")
+    check_boot(tree, boot, src_name)
     commit = None
     if "linux" in picked:
-        branch, commit, where, clone_from = resolve_kernel(a, tree, sources, names, target)
+        branch, commit, where, clone_from = resolve_kernel(a, tree, names, target)
         print(f"pib: kernel: {where} {branch} @ {commit}")
         if clone_from:  # (url, the volume's copy of it): sbp clones the kernel from the copy
             git_map(env, *clone_from)
-        env.update(fit_key(ws))  # only the kernel signs anything
+    if "linux" in picked or boot:  # U-Boot carries the public half of the kernel's key
+        env.update(fit_key(ws))
+    if "atf" in boot:
+        env.update(rot_key(ws))
     env["PYTHON_CPU_COUNT"] = str(jobs())  # sbp's -j and git --jobs come from os.cpu_count()
     print(f"pib: {env['PYTHON_CPU_COUNT']} parallel jobs (PIB_PACKAGE_JOBS)")
     if modules:
@@ -1021,22 +1032,28 @@ def cmd_package(argv):
             cli.die(LACKS_KERNEL if "linux" in picked else "build the kernel first: pib package -p linux")
         if alone:
             check_workspace_kernel(ws, index, target)
-        if have:
+        if have and ("linux" in picked or modules):
             kernel = built_kernel(index, ws, target)
     if modules:
         build_modules(a, tree, env, flags, index, modules, names, kernel, explicit="linux" not in picked,
                       configs=CONFIGS)
         if not a.dry_run:
             index = packages_index()
+    if boot:  # REPO: sbp builds no Build-Depends; REPO_PULL adds SiMa.ai's for ATF's OP-TEE
+        boot_env = dict(env, REPO="http://localhost", REPO_PULL=f"{env['REPO_PULL']},{env['PIB_SIMA_APT_URL']}")
+        for b in boot:  # clean+: sbp tracks neither the keys nor the sources
+            run_sbp(tree, boot_env, ["package", "-p", names[b], "-t", "clean+", *flags])
+        if not a.dry_run:
+            index = packages_index()
     if a.dry_run:
         print("pib: dry run: nothing copied to custom-debs/")
         return
     entries = wanted(index, picked, target, kernel)
-    missing = [p for p in picked if p in MODULES and not any(f["Package"] == names[p] for f in entries)]
+    missing = [names[p] for p in picked if p != "linux" and not any(f["Package"] == names[p] for f in entries)]
     if "linux" in picked and not kernel:
         cli.die(LACKS_KERNEL)
     if missing:
-        cli.die(f"sbp's repo lacks {', '.join(names[m] for m in missing)} after the build")
+        cli.die(f"sbp's repo lacks {', '.join(missing)} after the build")
     # A module package not built against this kernel must not stay next to it: dropped, so the
     # image takes SiMa.ai's (--no-modules) or the user rebuilds it (pib package -p <module>). The
     # module's stamp is the volume's, which every workspace shares: it speaks for the module in
