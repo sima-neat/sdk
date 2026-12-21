@@ -54,6 +54,30 @@ ROOT_UUID_B=905013a4-b365-5e4a-8ded-0f223098085a
 BOOT_ID_A=EAF6D693
 BOOT_ID_B=0ACF4014
 
+# Until a healthy boot confirms the running slot, the other slot is its only
+# rollback target: refuse to overwrite it.
+check_confirmed() {
+	st=$(simaai-trootctl get-active-slot 2>/dev/null) || st=
+	run=$(echo "$st" | sed -n 's/^running slot *: *\([AB]\).*/\1/p')
+	if [ -z "$run" ]; then
+		echo "Cannot read the tRoot slot state; refusing before anything is written" >&2
+		return 1
+	fi
+	other=$(echo "$run" | tr AB BA)
+	if ! echo "$st" | grep -q '^upgrade_available *:' &&
+	   ! echo "$st" | grep -q '^control block *: blank/invalid -> factory'; then
+		echo "Cannot tell whether slot $run is confirmed; refusing before anything is written" >&2
+		return 1
+	fi
+	echo "$st" | grep -q '^upgrade_available *: yes' || return 0
+	echo "$st" | grep -q "^next-boot slot (CB) *: $run\$" || return 0
+	echo "$st" | grep -q "^slots valid *:.*$other" || return 0
+	echo "Slot $run is not confirmed by a healthy boot yet, and slot $other is its" \
+	     "only rollback target. Retry after simaai-trootctl-bootgood has run, or" \
+	     "confirm slot $run with 'simaai-trootctl upgrade-flag clr'" >&2
+	return 1
+}
+
 # Work out which slot is running and which one an update targets, into the
 # globals the hooks below use.
 #
@@ -230,6 +254,7 @@ preinst)
 	resolve_slots || exit 1
 	cat /etc/buildinfo
 	echo "Running slot $active, updating slot $inactive"
+	check_confirmed || exit 1
 	warn_overlay_upper
 
 	# An image that populates slot A only ships without a volume for the

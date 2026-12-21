@@ -1361,6 +1361,23 @@ with tempfile.TemporaryDirectory() as t:  # a link to a file it owns: the link c
     hard.unlink(); assert by(own) and not by(sym)
 assert not re.search(r"\[ -f (/tmp/|\"\$BOOT0|\"\$OSMARK)", src), "a /tmp file tested without by_root"
 assert src.count("by_root ") == 6
+# update_modalix.sh: preinst refuses while the running slot is unconfirmed and the other slot is its rollback
+cc = src[src.index("check_confirmed() {"):src.index("\n}\n", src.index("check_confirmed() {")) + 3]
+def ab(run, nxt, valid, upg):  # simaai-trootctl get-active-slot, as it prints it
+    return (f"running slot        : {run}\nnext-boot slot (CB) : {nxt}\nslots valid         : {valid}\n"
+            "upgrade_available   : " + ("yes (run 'upgrade-flag clr' after a good boot)" if upg else "no") + "\n")
+with tempfile.TemporaryDirectory() as t:  # a PATH stub: dash rejects a function named simaai-trootctl
+    (Path(t) / "simaai-trootctl").write_text('#!/bin/sh\nprintf "%s" "$OUT"\nexit $RC\n')
+    (Path(t) / "simaai-trootctl").chmod(0o755)
+    for out, rc, ok in ((ab("A", "A", "A,B", True), 0, False), (ab("B", "B", "A,B", True), 0, False),
+                        ("", 0, False), (ab("A", "A", "A,B", True), 1, False),
+                        ("running slot: B\n  control block: valid A, valid B, upgrade_available: yes\n", 0, False),
+                        (ab("A", "A", "A,B", False), 0, True), (ab("A", "B", "A,B", True), 0, True),
+                        (ab("B", "B", "B", True), 0, True),
+                        ("running slot        : A\ncontrol block       : blank/invalid -> factory (boots slot A)\n", 0, True)):
+        r = subprocess.run(["sh", "-c", cc + "check_confirmed"], capture_output=True, text=True,
+                           env={"PATH": f"{t}:{os.environ['PATH']}", "OUT": out, "RC": str(rc)})
+        assert (r.returncode == 0) == ok and (ok or "refus" in r.stderr or "upgrade-flag clr" in r.stderr), (out, rc, r)
 # check_debs: unsigned, wrong architecture, two of one boot package, none at all
 with tempfile.TemporaryDirectory() as d:
     ws = Path(d); (ws / c.DEBS).mkdir(); cfg = {"target": "modalix", "debs": {"key": "k"}}

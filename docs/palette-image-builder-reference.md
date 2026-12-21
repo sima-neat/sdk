@@ -468,11 +468,14 @@ For subsequent updates, the board uses its installed CA and version policy:
 sima-cli update "$SWU" --ip "$BOARD" --reboot
 ```
 
-The update targets the inactive slot. Boot selection and watchdog rollback depend
-on the platform boot/update implementation and need hardware validation for your
-image. The default update preserves the board's writable overlay; a clean-overlay
-update can remove local credentials/settings. Follow the platform recovery guide
-for initial eMMC flashing; an SWU is not a raw disk image.
+The update targets the inactive slot. It is refused until a healthy boot has
+confirmed the running slot, because the inactive slot is still its only rollback
+target; `sudo simaai-trootctl upgrade-flag clr` confirms the running slot by hand.
+Boot selection and watchdog rollback depend on the platform boot/update
+implementation and need hardware validation for your image. The default update
+preserves the board's writable overlay; a clean-overlay update can remove local
+credentials/settings. Follow the platform recovery guide for initial eMMC
+flashing; an SWU is not a raw disk image.
 
 Use the [media and partition layout](#media-and-partition-layout) for this release.
 Do not apply older raw-partition U-Boot flashing instructions to the GPT/LVM layout.
