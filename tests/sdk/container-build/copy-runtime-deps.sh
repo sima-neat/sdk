@@ -9,6 +9,12 @@ if [[ -z "${binary}" || -z "${rootfs}" || -z "${SYSROOT:-}" ]]; then
 fi
 
 rm -rf "${rootfs}"
+# Keep the sysroot's merged /usr: libraries find each other through $ORIGIN, so
+# /lib and /usr/lib must stay one directory in the image too.
+mkdir -p "${rootfs}/usr/lib"
+if [[ -L "${SYSROOT}/lib" ]]; then
+  ln -s usr/lib "${rootfs}/lib"
+fi
 install -D -m 755 "${binary}" "${rootfs}/usr/local/bin/sima_neat_hello"
 
 declare -a queue=("${binary}")
