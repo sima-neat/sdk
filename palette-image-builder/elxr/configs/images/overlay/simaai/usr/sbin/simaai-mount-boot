@@ -6,7 +6,7 @@
 # single device or label that /boot can name in fstab: after a slot flip the
 # static entry would mount the other slot's partition. U-Boot knows which one
 # it was started from, and passes it on the kernel command line as
-# simaai.bootdev=/dev/mmcblk0pN.
+# simaai.bootdev=, as /dev/mmcblk0pN, /dev/sdaN or /dev/nvme0n1pN.
 #
 # Mounted read-only. Nothing on a running system needs to write here -- the
 # update engine mounts the *inactive* slot's partition read-write when it

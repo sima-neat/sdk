@@ -21,13 +21,9 @@ echo "${PLATFORM}" > "$1/etc/hostname"
 # partition, so it cannot be used here.
 systemctl enable --root="$1" simaai-growlvm
 # One boot file system per A/B slot means /boot cannot be a static fstab entry;
-# this mounts the slot the board booted from, read-only.
+# this mounts the slot the board booted from, read-only. /etc/fw_env.config
+# names a file on that same file system, so it needs no mount of its own.
 systemctl enable --root="$1" simaai-mount-boot
-# The U-Boot environment lives on that same per-slot boot file system, but is a
-# separate question from where this boot's kernel came from -- it is still on
-# the eMMC when the board boots from USB, SD or the network. It gets a mount of
-# its own, which is what lets /etc/fw_env.config be a static file.
-systemctl enable --root="$1" simaai-mount-uboot-env
 systemctl enable --root="$1" simaai-hwrevision
 # Each board makes its own SSH host keys on first boot; the build's are removed at the end.
 systemctl enable --root="$1" simaai-ssh-hostkeys
