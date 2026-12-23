@@ -4,7 +4,7 @@
 
 請先依[自訂映像工作流程](palette-image-builder.md)完成專案建立、映像設定、簽署設定和板端登入設定。**建置映像之前**回到此處，在主機的專案目錄中執行以下命令。
 
-此流程支援 `minimal` 和 `palette`。自訂 U-Boot、ATF (Arm Trusted Firmware)、tRoot 和 `securepalette` 建置不在此流程範圍內。
+此流程支援 `minimal` 和 `palette`，並可選擇使用自己的 U-Boot 與 ATF (Arm Trusted Firmware)：請參閱[選用：U-Boot 與 ATF](#optional-u-boot-and-atf)。使用您自己金鑰的 `securepalette` 映像需要這兩者，另加一個重新設定金鑰的 tRoot：請參閱[自有開機韌體](palette-image-builder-reference.md#your-own-boot-firmware)。
 
 ## 1. 選擇並提交核心來源
 
@@ -62,6 +62,17 @@ pib package -p linux
 對於 `palette` 專案，PIB 也會使用新的核心標頭重建 smifb 和 lttng 模組套件。
 
 繼續前請檢查最後訊息。FIT 缺失或 SiMa UAPI 不同是需調查的相容性問題，不代表已可開機。有效 FIT 簽章也不會自行建立開機載入程式信任或強制安全開機。
+
+## 選用：U-Boot 與 ATF
+
+每種 flavor 都啟動相同的核心、U-Boot 與 ATF，只有 tRoot 不同。若要交付以您自己的金鑰建置的 U-Boot 與 ATF，請建立一次 ROT 金鑰，然後在與核心分開的另一次執行中建置 ATF：
+
+```bash
+pib keys rot
+pib package -p atf
+```
+
+`-p atf` 會先以核心的 FIT 金鑰建置 U-Boot，再建置 ATF；ATF 的 `fip.bin` 內含該 U-Boot，並以 `keys/rot-key.pem` 簽署。它會將 `u-boot-modalix` 與 `atf-modalix` 放入 `custom-debs/`。請將兩者一起保留：`pib build` 會拒絕沒有與其一起建置之 ATF 的自訂 U-Boot。只有 `securepalette` 會讓開發板強制使用這些金鑰。請參閱[建置 U-Boot 與 ATF](palette-image-builder-reference.md#building-u-boot-and-atf)。
 
 ## 3. 將核心納入映像
 

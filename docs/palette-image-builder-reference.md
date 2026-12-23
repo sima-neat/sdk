@@ -80,7 +80,7 @@ The cache can contain your custom packages; keep it in your own user directory.
 | Command | Purpose |
 |---|---|
 | `pib doctor` | Check tools, storage, loop devices, device-mapper, and emulation |
-| `pib init DIR --flavor minimal` | Create a project; flavors: minimal, palette |
+| `pib init DIR --flavor minimal` | Create a project; flavors: minimal, palette, securepalette |
 | `pib init DIR --example custom-image` | Copy the complete sample image spec and inputs |
 | `pib shell` | Open the selected container with the current project mounted |
 | `pib keys init --cn NAME` | Generate CA, SWU (software update package) signing leaf, and Debian signing identity |
@@ -142,7 +142,7 @@ The logical volumes reside inside partition 3.
 
 | Volume | Size | File system | Purpose |
 |---|---|---|---|
-| `rootfs.A` | 1.5 GiB for `minimal`; 5.5 GiB for `palette` | ext4 | Slot A root filesystem |
+| `rootfs.A` | 1.5 GiB for `minimal`; 5.5 GiB for `palette` and `securepalette` | ext4 | Slot A root filesystem |
 | `rootfs.B` | Same size as `rootfs.A` | ext4 when populated | Slot B root filesystem; initial population depends on `slots` |
 | `data` | Remaining LVM capacity after space for both rootfs slots is reserved | ext4 | General storage, expanded on first boot |
 
@@ -169,6 +169,7 @@ you are developing board support.
 
 ```yaml
 base: minimal
+target: modalix
 release: 3.0.0
 version: 3.0.0.2
 packages:
@@ -194,9 +195,41 @@ Hooks execute with `sh`, in order, after SiMa's hooks and package installation.
 `chroot "$1"` executes an ARM64 program in the image. Use workspace-relative hook
 paths containing only letters, digits, `_ . / + -`.
 
-Removing a package required by another package causes APT resolution to fail.
-Retain packages that board hooks require, such as `swupdate` and palette's `kea`.
+`packages.remove` cannot drop a package that the flavor lists or that another
+package depends on: APT stops the build. It only keeps out a package that nothing
+requires, or steers a dependency that has alternatives; add the alternative you want.
 Changing from `palette` to `minimal` also changes image sizes and package defaults.
+
+### image.yaml fields
+
+pib refuses an unknown field. A field left out takes the default in the table;
+"none" means it has no default. Paths in `image.yaml` are relative to the
+workspace and must lie inside it: the container does not see the rest of the host.
+
+| Field | Required | Default | What it does |
+|---|---|---|---|
+| `base` | yes | `pib init --flavor` (default `palette`) | The flavor: `minimal`, `palette` or `securepalette`. It selects `configs/images/image-<base>-<target>.yaml` and names the outputs `elxr-<base>-<target>-<version>-*`. `securepalette` installs the secure tRoot and, without `--dev`, re-keys it ([securepalette on your keys](#securepalette-on-your-keys)). |
+| `target` | yes | `pib init --target` (default `modalix`) | The board family; `modalix` is the only one shipped. |
+| `slots` | no | `ab` | `ab` or `a`, lower case. `a` leaves `rootfs.B` out of the disk image; A/B updates still work ([Slot population](#slot-population)). |
+| `release` | yes | written by `pib init` | The SiMa.ai release, `<major>.<minor>.<patch>`. It must equal the container's release. It does not choose the packages: they come from `sima_source`. |
+| `version` | yes | `<release>.1`, written by `pib init` | `<release>.<build>`, every part 0 to 65535 and the build at least 1, with no suffix (`--dev` adds `+dev`). It names the outputs, becomes the bundle version and `/etc/buildinfo` `DISTRO_VERSION`, and boards refuse an update older than the version they run. Raise the build for every bundle you ship. |
+| `packages.add` | no | `[]` | Debian package names (not `.deb` files) installed with the flavor's list, with their dependencies but not their recommendations. A name APT cannot find stops the build. A package in `custom-debs/` is installed only when something asks for its name, and then its `custom-debs/` version wins over the repositories'. |
+| `packages.remove` | no | `[]` | Package names kept out of the image; see the note above. |
+| `overlay` | no | `overlay` | A folder inside the workspace, copied over `/` after SiMa.ai's overlays and before the packages: packages replace overlay files outside `/etc`, SiMa.ai's hooks write `/etc/hostname`, add `nofail` to the non-root `/etc/fstab` entries whose options include `defaults` and remove the SSH host keys, and pib's `/etc/swupdate.cfg`, `/etc/swupdate/swupdate.crt` and `/etc/swupdate/aes.key` always win. An empty folder adds nothing; only the default `overlay` may be missing. Never name `keys`, `build` or another folder holding secrets: it is copied into the image. |
+| `hooks` | no | `[]` | Workspace paths of scripts, such as `hooks/enable-my-app.sh`, run with `sh` in list order after SiMa.ai's hooks, with `$1` the rootfs ([Customization](#customization)). Scripts in `hooks/` run only if listed. A hook that fails stops the build. |
+| `signing.ca` | no | `keys/ca.crt` | The CA certificate boards trust: the build installs it as `/etc/swupdate/swupdate.crt` and stops if it is missing. With `--dev` the build ignores it and installs a throwaway CA instead. `pib sign` checks the signing certificate against it and `pib verify` checks the bundle with it. The file must be your CA certificate: pib copies it as it is. |
+| `signing.cert` | no | none (`pib init` writes `keys/swu-signing.crt`) | The certificate `pib sign` and `pib build --sign` sign with, after `--cert` and `SWU_SIGNING_CERT`. A plain `pib build` does not use it. |
+| `signing.key` | no | none (`pib init` writes `keys/swu-signing.key`) | The key `pib sign` and `pib build --sign` sign with, after `--pkcs11`, `--key` and `SWU_SIGNING_KEY`; a `pkcs11:` URI selects a key on a token. A plain `pib build` does not use it. |
+| `debs.key` | with `custom-debs/` | none (`pib init` writes `keys/debs-signing.asc`) | The OpenPGP public key every `custom-debs/<name>.deb` must have a `<name>.deb.sig` from. Only the first key in the file counts. |
+| `encryption.key` | no | none | The `pib keys payload` file. `pib build` puts it in the image as `/etc/swupdate/aes.key`; `pib sign --encrypt` encrypts the root and boot payloads with it, unless `--aes-key` names another file ([Signing](#signing)). |
+| `vendor` | no | none | One line written to `/etc/buildinfo` as `VENDOR` and to the manifest. Quote it: YAML turns `007` into `7` and `true` into `True`. |
+| `swu.description` | no | the release's `sw-description` | Workspace path of your `sw-description`; start from a copy of `configs/images/files/sw-description`. It must keep `@@VERSION@@` and `@@HW_COMPAT@@`, give each artifact's sha256 as `@@<name>@@`, install only bundle members (`rootfs.ext4.gz`, `boot.vfat.gz`, `boot0.be`, `swu-os-marker`, `sbom.cdx.json`, the update script) and list `boot0.be` and `sbom.cdx.json`. |
+| `swu.script` | no | the release's `update_modalix.sh` | Your update script, run on the board during installation. One with another file name needs a `swu.description` that installs it. |
+| `sources` | no | Debian trixie and eLxr bianca | A non-empty list of APT source lines that replace the three Debian lines and the eLxr line. The SiMa.ai line and the `custom-debs/` repository stay. |
+| `sima_source` | no | SiMa.ai's release repository | One APT source line that replaces SiMa.ai's. It decides which SiMa.ai packages the image installs, the tRoot included, so a `securepalette` `troot-<target>-pib` must be the version this repository serves. Its `signed-by=` must name a keyring the container can read; SiMa.ai's is `/usr/share/keyrings/simaai-public.gpg`. `pib package` uses it only to fetch the release's `linux-libc-dev`, which it compares the kernel's uapi headers with. |
+
+Setting `sources` or `sima_source` also turns off the check that the tRoot comes
+from SiMa.ai and ATF from SiMa.ai or your packages.
 
 Custom Debian packages require detached signatures accepted by `debs.key` in
 `image.yaml`. `pib sign-debs` uses the generated Debian signing key. To use an

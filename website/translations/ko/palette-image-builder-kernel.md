@@ -4,7 +4,7 @@
 
 먼저 [사용자 지정 이미지 워크플로](palette-image-builder.md)에 따라 프로젝트 생성, 이미지 구성, 서명 설정, 보드 로그인 설정을 완료하세요. **이미지를 빌드하기 전에** 여기로 돌아와 호스트의 프로젝트 디렉터리에서 다음 명령을 실행하세요.
 
-이 절차는 `minimal`과 `palette`를 지원합니다. 사용자 지정 U-Boot, ATF (Arm Trusted Firmware), tRoot 및 `securepalette` 빌드는 범위에 포함되지 않습니다.
+이 절차는 `minimal`과 `palette`를 지원하며, 선택적으로 자체 U-Boot와 ATF (Arm Trusted Firmware)도 사용할 수 있습니다([선택 사항: U-Boot 및 ATF](#optional-u-boot-and-atf) 참조). 자체 키를 사용하는 `securepalette` 이미지에는 둘 다 필요하며, 재키잉한 tRoot도 필요합니다. [사용자 부트 펌웨어](palette-image-builder-reference.md#your-own-boot-firmware)를 참조하세요.
 
 ## 1. 커널 소스 선택 및 커밋
 
@@ -62,6 +62,17 @@ pib package -p linux
 `palette` 프로젝트에서는 새 커널 헤더를 사용해 smifb 및 lttng 모듈 패키지도 다시 빌드합니다.
 
 마지막 메시지를 검토하세요. FIT 누락이나 SiMa UAPI 차이는 조사할 호환성 문제입니다. 유효한 FIT 서명만으로 보드 부트로더 신뢰나 보안 부팅 강제가 설정되지는 않습니다.
+
+## 선택 사항: U-Boot 및 ATF
+
+모든 플레이버는 같은 커널, U-Boot, ATF로 부팅하며 tRoot만 다릅니다. 자체 키로 빌드한 U-Boot와 ATF를 배포하려면 ROT 키를 한 번 만든 다음, 커널과 별도 실행으로 ATF를 빌드하세요.
+
+```bash
+pib keys rot
+pib package -p atf
+```
+
+`-p atf`는 먼저 커널의 FIT 키로 U-Boot를 빌드한 다음 ATF를 빌드합니다. ATF의 `fip.bin`에는 그 U-Boot가 들어 있으며 `keys/rot-key.pem`으로 서명됩니다. `custom-debs/`에 `u-boot-modalix`와 `atf-modalix`를 넣습니다. 두 패키지를 함께 유지하세요. `pib build`는 함께 빌드한 ATF가 없는 사용자 지정 U-Boot를 거부합니다. 보드가 이 키를 강제하게 하는 것은 `securepalette`뿐입니다. [U-Boot 및 ATF 빌드](palette-image-builder-reference.md#building-u-boot-and-atf)를 참조하세요.
 
 ## 3. 이미지에 커널 포함
 

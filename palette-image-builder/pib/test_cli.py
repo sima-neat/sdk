@@ -76,8 +76,23 @@ with tempfile.TemporaryDirectory() as t:
                       ("base: minimal\n" + good + 'version: "3.0.0.1\\n"\n', "must be 3.0.0.<build>"),
                       (G + "hooks: [1]\n", "hooks must be a list of script file names")):
         (ws / "image.yaml").write_text(body); assert msg in dies(c.load_config, ws), body
+    for k in ("base", "target", "release", "version"):  # null is unset, not a value
+        (ws / "image.yaml").write_text(re.sub(rf"^{k}: .*$", f"{k}:", G, flags=re.M))
+        assert dies(c.load_config, ws) == f"pib: image.yaml lacks {k}", k
     (ws / "image.yaml").write_text(G)
     assert c.load_config(ws)["version"] == "3.0.0.1"
+    # ws_yaml() (pib sign, pib verify) checks the fields too, without the required ones
+    cwd = os.getcwd(); os.chdir(ws)
+    try:
+        for body, msg in (("signing: keys/ca.crt\n", "signing must be a mapping"),
+                          ("encryption: k\n", "encryption must be a mapping"), ("troot: 1\n", "unknown field troot"),
+                          ("signing: {ca: 5}\n", "signing values must be file names"), ("debs: {key: true}\n", "debs values must be file names"),
+                          ("encryption: {key: 5}\n", "encryption values must be file names"), ("swu: {script: [a]}\n", "swu values must be file names")):
+            (ws / "image.yaml").write_text(body); assert dies(c.ws_yaml) == "pib: image.yaml: " + msg, body
+        (ws / "image.yaml").write_text("version: 3.0.0.1\nsigning:\n"); assert c.ws_yaml() == {"version": "3.0.0.1", "signing": None}
+        (ws / "image.yaml").unlink(); assert c.ws_yaml() == {}
+    finally:
+        os.chdir(cwd)
 
 # cmd_init(): --release validated; --configs copies the named directory itself
 with tempfile.TemporaryDirectory() as t:
@@ -1055,6 +1070,29 @@ with tempfile.TemporaryDirectory() as d:
             with contextlib.redirect_stdout(io.StringIO()):
                 c.cmd_keys_troot(argparse.Namespace(out=out)); c.cmd_keys_rot(argparse.Namespace(out=out))
             assert not g.exists() and not (w / "far/.gitignore").exists(), out
+        # a warning, not an error, when ./keys is for a flavor that does not use the tRoot keys
+        for base, warns in (("palette", True), ("minimal", True), ("securepalette", False), (None, False)):
+            shutil.rmtree(w / "keys", ignore_errors=True)
+            (w / "image.yaml").write_text(f"base: {base}\n" if base else "release: 3.0.0\n")
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                c.cmd_keys_troot(argparse.Namespace(out="keys"))
+            assert all((w / "keys" / n).is_file() for n in c.TROOT_KEYS), base
+            want = f"pib: warning: image.yaml base is {base}; only securepalette builds use the tRoot keys\n"
+            assert err.getvalue() == (want if warns else ""), (base, err.getvalue())
+        for body in ("base: palette\n", None):  # --out elsewhere: image.yaml is not this key set's; none at all
+            shutil.rmtree(w / "keys", ignore_errors=True)
+            if body:
+                (w / "image.yaml").write_text(body)
+            else:
+                (w / "image.yaml").unlink()
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                c.cmd_keys_troot(argparse.Namespace(out=str(w / "offline" if body else "keys")))
+            assert err.getvalue() == "", (body, err.getvalue())
+        shutil.rmtree(w / "keys"); (w / "image.yaml").write_text("signing: x\n")  # a broken image.yaml stops before any key is written
+        assert dies(c.cmd_keys_troot, argparse.Namespace(out="keys")) == "pib: image.yaml: signing must be a mapping"
+        assert not (w / "keys").exists(); (w / "image.yaml").unlink()
     finally:
         os.chdir(here)
 # update_modalix.sh: the inactive boot partition is unmounted when postinst fails, and by postfailure
@@ -1266,6 +1304,16 @@ with tempfile.TemporaryDirectory() as t:
         assert [w for w in shlex.split(cmd) if w.startswith("--distro-supplier")] == ["--distro-supplier=" + sup], cmd
         r = subprocess.run(["sh", "-c", "printf %s " + shlex.quote(sup)], capture_output=True, text=True)
         assert r.stdout == sup, r
+    # packages.add/remove: lists of names only; null is empty
+    for bad in (True, 5, 5.0, "x", {"a": 1}, [1], [None]):
+        for k in ("add", "remove"):
+            assert dies(c.write_effective, ws, {**cfg, "packages": {k: bad}}, "3.0.0.1", ws / "ca.crt", [], None, "S") == \
+                "pib: packages.add/remove must be lists of package names", (k, bad)
+    for pk in ({"add": None, "remove": None}, {"add": [], "remove": []}):
+        c.write_effective(ws, {**cfg, "packages": pk, "overlay": None}, "3.0.0.1", ws / "ca.crt", [], None, "S")
+        assert (ws / "configs/images/pib-params.yaml").read_text() == (img / "image-params.yaml").read_text(), pk
+    c.write_effective(ws, {**cfg, "packages": {"add": ["a"], "remove": ["b"]}}, "3.0.0.1", ws / "ca.crt", [], None, "S")
+    assert re.search(r'^packages_minimal: \$\{concat:.*,\["a","b-"\]\}$', (ws / "configs/images/pib-params.yaml").read_text(), re.M)
 # write_manifest(): records the supplier
 with tempfile.TemporaryDirectory() as t:
     ws = Path(t); out = ws / "out"; out.mkdir(); (ws / "build").mkdir()

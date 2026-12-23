@@ -43,8 +43,8 @@ REPO_ITEMS = ("elxr-config", "scripts/build_scripts/prepare_buildinfo.sh",
 TEMPLATE = """\
 base: {flavor}            # minimal | palette | securepalette
 target: {target}
-slots: ab                   # ab = rootfs.A + rootfs.B | a = single slot
-release: {release}        # SiMa.ai release; must match the container
+slots: ab                   # ab = rootfs.A + rootfs.B | a = rootfs.A; rootfs.B made on first boot
+release: {release}        # must match the container; packages come from sima_source
 version: {release}.1      # <release>.<build>, build 1..65535
 packages:
   add: []
@@ -57,7 +57,7 @@ signing:
   ca: keys/ca.crt             # boards trust it: /etc/swupdate/swupdate.crt
 debs:
   key: keys/debs-signing.asc  # custom-debs/*.deb need a <name>.deb.sig by this key
-# encryption: {{key: keys/payload.key}}   # pib keys payload; for pib sign --encrypt
+# encryption: {{key: keys/payload.key}}   # pib keys payload; built into the image, for pib sign --encrypt
 # vendor: Acme              # written to /etc/buildinfo
 # swu: {{description: swu/sw-description, script: swu/update.sh}}
 # sources: ["deb http://mirror.corp/debian trixie main"]   # replaces the Debian/eLxr lines
@@ -298,12 +298,17 @@ def cmd_keys_troot(a):
     out = Path(a.out)
     if any((out / n).exists() for n in TROOT_KEYS):
         die(f"{out}/troot-*.key exists; refusing to overwrite keys a board may be fused with")
+    in_ws = out.resolve() == Path("keys").resolve()
+    base = ws_yaml().get("base") if in_ws else None
+    if base and base != "securepalette":
+        print(f"pib: warning: image.yaml base is {base}; only securepalette builds use the tRoot keys",
+              file=sys.stderr)
     out.mkdir(parents=True, exist_ok=True)
     for n in TROOT_KEYS:
         with os.fdopen(os.open(out / n, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as h:
             h.write(secrets.token_hex(16) + "\n")
     chown(out)
-    if out.resolve() == Path("keys").resolve():  # GITIGNORE covers a workspace's keys/ only
+    if in_ws:  # GITIGNORE covers a workspace's keys/ only
         update_gitignore(Path.cwd())
     print(f"pib: tRoot keys written to {out}/{TROOT_KEYS[0]} (the eFuse key) and {TROOT_KEYS[1]}; "
           "keep both for the life of the product")
@@ -474,15 +479,8 @@ def read_yaml(f):
     return cfg
 
 
-def load_config(ws):
-    f = ws / "image.yaml"
-    if not f.is_file():
-        die(f"{f} not found; run 'pib init' first")
-    cfg = read_yaml(f)
-    missing = [k for k in ("base", "target", "release", "version")
-               if k not in cfg]
-    if missing:
-        die(f"image.yaml lacks {', '.join(missing)}")
+def check_fields(cfg):
+    """cfg, once every field is known and of its type (null: unset)."""
     unknown = sorted(set(cfg) - FIELDS.keys())
     if unknown:
         die(f"image.yaml: unknown field {', '.join(unknown)}")
@@ -492,6 +490,21 @@ def load_config(ws):
             die(f"image.yaml: {key} must be {want}")
     if not all(isinstance(h, str) for h in cfg.get("hooks") or []):
         die("image.yaml: hooks must be a list of script file names")
+    for key in ("signing", "debs", "encryption", "swu"):
+        if not all(v is None or isinstance(v, str) for v in (cfg.get(key) or {}).values()):
+            die(f"image.yaml: {key} values must be file names")
+    return cfg
+
+
+def load_config(ws):
+    f = ws / "image.yaml"
+    if not f.is_file():
+        die(f"{f} not found; run 'pib init' first")
+    cfg = check_fields(read_yaml(f))
+    missing = [k for k in ("base", "target", "release", "version")
+               if cfg.get(k) is None]
+    if missing:
+        die(f"image.yaml lacks {', '.join(missing)}")
     cfg["release"], cfg["version"] = str(cfg["release"]), str(cfg["version"])
     m = VERSION_RE.fullmatch(cfg["version"])
     if not m or cfg["version"].rsplit(".", 1)[0] != cfg["release"] or \
@@ -641,9 +654,8 @@ def write_effective(ws, cfg, version, trust, debs, aes_key, supplier):
     if not flavor_f.is_file():
         die(f"reference config {flavor_f} not found")
     pk = cfg.get("packages") or {}
-    adds, removes = pk.get("add") or [], pk.get("remove") or []
-    if not all(isinstance(p, str) for p in [*adds, *removes]) or \
-            isinstance(pk.get("add"), str) or isinstance(pk.get("remove"), str):
+    adds, removes = (pk.get(k) if pk.get(k) is not None else [] for k in ("add", "remove"))
+    if not all(isinstance(v, list) and all(isinstance(p, str) for p in v) for v in (adds, removes)):
         die("packages.add/remove must be lists of package names")
     extra = [json.dumps(p) for p in [*adds, *(f"{p}-" for p in removes)]]
 
@@ -663,7 +675,7 @@ def write_effective(ws, cfg, version, trust, debs, aes_key, supplier):
 
     stages = sub1((img / "image-stages.yaml").read_text(), r"--distro-supplier SiMa\.ai$",
                   lambda m: f"--distro-supplier={shlex.quote(supplier)}", "SBOM supplier")
-    rel = str(cfg.get("overlay", "overlay") or "")
+    rel = str(cfg.get("overlay") or "overlay")
     overlay = ws / rel
     if ws.resolve() not in overlay.resolve().parents:
         die(f"image.yaml: overlay must be a folder inside the workspace, not {rel!r}")
@@ -836,7 +848,7 @@ def cmd_build(a):
     # release, +dev (build metadata) compares equal, so a dev bundle installs over its release
     version = cfg["version"] + ("+dev" if a.dev else "")
     stem = f"elxr-{cfg['base']}-{cfg['target']}-{version}-"  # this image's out/ files
-    slots = str(cfg.get("slots", "ab"))
+    slots = str(cfg.get("slots") or "ab")
     if slots not in ("a", "ab"):
         die(f"slots must be 'a' or 'ab', not {slots!r}")
     aes = (cfg.get("encryption") or {}).get("key")
@@ -1023,12 +1035,12 @@ def one_in_out(what, *globs):
 
 def ws_yaml():
     f = Path("image.yaml")
-    return read_yaml(f) if f.is_file() else {}
+    return check_fields(read_yaml(f)) if f.is_file() else {}
 
 
 def cmd_sign(a):
     y = ws_yaml()  # out/ keeps earlier builds: default to the image.yaml version's bundle
-    stem = f"elxr-{y.get('base', '*')}-{y.get('target', '*')}-{y['version']}-" if y.get("version") else ""
+    stem = f"elxr-{y.get('base') or '*'}-{y.get('target') or '*'}-{y['version']}-" if y.get("version") else ""
     globs = [f"{stem}*.unsigned.swu", f"{stem}*.swu"] + ([f"{stem[:-1]}+dev-*.swu"] if stem else [])
     swu = Path(a.swu) if a.swu else one_in_out("name the .swu to sign", *globs)
     if not swu.is_file():
@@ -1145,7 +1157,7 @@ def cmd_verify(a):
     # Resolve the current project version, rather than asking users to parse YAML/globs.
     cfg = ws_yaml()
     if not a.swu:
-        stem = f"elxr-{cfg.get('base', '*')}-{cfg.get('target', '*')}-{cfg['version']}-" if cfg.get("version") else ""
+        stem = f"elxr-{cfg.get('base') or '*'}-{cfg.get('target') or '*'}-{cfg['version']}-" if cfg.get("version") else ""
         found = sorted(p for p in Path("out").glob(f"{stem}*.swu")
                        if not p.name.endswith(".unsigned.swu")
                        and not p.name.startswith(f"{stem}dev-"))

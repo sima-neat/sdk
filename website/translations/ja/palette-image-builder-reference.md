@@ -59,7 +59,7 @@ pib build --sign
 | コマンド | 用途 |
 |---|---|
 | `pib doctor` | ツール、空き容量、ループデバイス、device-mapper、エミュレーションの確認 |
-| `pib init DIR --flavor minimal` | プロジェクト作成。minimal、palette を選択可能 |
+| `pib init DIR --flavor minimal` | プロジェクト作成。minimal、palette、securepalette を選択可能 |
 | `pib init DIR --example custom-image` | 完全なサンプル定義と入力のコピー |
 | `pib shell` | 現在のプロジェクトをマウントしたコンテナシェルを開く |
 | `pib keys init --cn NAME` | CA、SWU (software update package) リーフ証明書、Debian 署名情報の生成 |
@@ -109,7 +109,7 @@ Modalix の eMMC/SD イメージは GPT のブートパーティションと、�
 
 | ボリューム | サイズ | ファイルシステム | 用途 |
 |---|---|---|---|
-| `rootfs.A` | `minimal` は 1.5 GiB、`palette` は 5.5 GiB | ext4 | スロット A のルートファイルシステム |
+| `rootfs.A` | `minimal` は 1.5 GiB、`palette` と `securepalette` は 5.5 GiB | ext4 | スロット A のルートファイルシステム |
 | `rootfs.B` | `rootfs.A` と同じ | 内容書き込み後に ext4 | スロット B のルートファイルシステム。初期状態は `slots` に依存 |
 | `data` | 両方の rootfs スロットの容量を確保した後の LVM 残容量 | ext4 | 汎用ストレージ。初回起動時に拡張 |
 
@@ -133,6 +133,7 @@ Modalix の eMMC/SD イメージは GPT のブートパーティションと、�
 
 ```yaml
 base: minimal
+target: modalix
 release: 3.0.0
 version: 3.0.0.2
 packages:
@@ -157,7 +158,35 @@ systemctl --root="$1" enable my-app.service
 
 フックはパッケージのインストールと SiMa のフックの後に、指定順で `sh` によって実行されます。`$1` は rootfs のディレクトリです。その配下に書き込むか `systemctl --root="$1"` を使用します。`chroot "$1"` はイメージ内の ARM64 プログラムを実行します。フックには、英数字と `_ . / + -` のみを含むワークスペース相対パスを指定してください。
 
-別のパッケージが必要とするパッケージを削除すると、APT の依存関係解決が失敗します。`swupdate` や palette の `kea` など、ボードのフックが必要とするものは保持してください。`palette` から `minimal` に変更すると、イメージサイズや既定のパッケージ構成も変わります。
+`packages.remove` では、フレーバーが列挙するパッケージや、別のパッケージが依存するパッケージは除外できません。APT がビルドを停止します。除外できるのは何からも必要とされていないパッケージだけで、代替のある依存関係の選択を誘導することもできます。その場合は使いたい代替パッケージを追加してください。`palette` から `minimal` に変更すると、イメージサイズや既定のパッケージ構成も変わります。
+
+### image.yaml のフィールド
+
+pib は不明なフィールドを拒否します。省略したフィールドは表の既定値になります。「なし」は既定値がないことを意味します。`image.yaml` 内のパスはワークスペースからの相対パスで、ワークスペース内にある必要があります。コンテナからはホストのそれ以外の部分は見えません。
+
+| フィールド | 必須 | 既定値 | 内容 |
+|---|---|---|---|
+| `base` | はい | `pib init --flavor`（既定は `palette`） | フレーバー：`minimal`、`palette`、`securepalette`。`configs/images/image-<base>-<target>.yaml` を選択し、出力名を `elxr-<base>-<target>-<version>-*` にします。`securepalette` はセキュア tRoot をインストールし、`--dev` なしでは再鍵付けします（[自社の鍵による securepalette](#securepalette-on-your-keys)）。 |
+| `target` | はい | `pib init --target`（既定は `modalix`） | ボードファミリー。提供されているのは `modalix` だけです。 |
+| `slots` | いいえ | `ab` | 小文字の `ab` または `a`。`a` ではディスクイメージに `rootfs.B` を含めませんが、A/B 更新は引き続き動作します（[スロットの初期状態](#slot-population)）。 |
+| `release` | はい | `pib init` が書き込み | SiMa.ai のリリース（`<major>.<minor>.<patch>`）。コンテナのリリースと一致する必要があります。パッケージは選択しません。パッケージは `sima_source` から取得されます。 |
+| `version` | はい | `<release>.1`、`pib init` が書き込み | `<release>.<build>`。各部分は 0〜65535、ビルド番号は 1 以上で、接尾辞は付けません（`--dev` は `+dev` を付加）。出力名に使われ、バンドルのバージョンと `/etc/buildinfo` の `DISTRO_VERSION` になります。ボードは実行中のバージョンより古い更新を拒否します。出荷するバンドルごとにビルド番号を上げてください。 |
+| `packages.add` | いいえ | `[]` | フレーバーの一覧と一緒にインストールする Debian パッケージ名（`.deb` ファイルではない）。依存パッケージはインストールされますが、推奨パッケージはインストールされません。APT が見つけられない名前があるとビルドは停止します。`custom-debs/` のパッケージは、何かがその名前を要求したときだけインストールされ、その場合はリポジトリより `custom-debs/` のバージョンが優先されます。 |
+| `packages.remove` | いいえ | `[]` | イメージから除外するパッケージ名。上記の注意を参照してください。 |
+| `overlay` | いいえ | `overlay` | ワークスペース内のフォルダー。SiMa.ai のオーバーレイの後、パッケージの前に `/` へコピーされます。パッケージは `/etc` 以外のオーバーレイファイルを置き換え、SiMa.ai のフックは `/etc/hostname` を書き込み、オプションに `defaults` を含むルート以外の `/etc/fstab` エントリに `nofail` を追加し、SSH ホスト鍵を削除します。pib の `/etc/swupdate.cfg`、`/etc/swupdate/swupdate.crt`、`/etc/swupdate/aes.key` が常に優先されます。空のフォルダーは何も追加しません。存在しなくてもよいのは既定の `overlay` だけです。`keys`、`build` など秘密情報を含むフォルダーは指定しないでください。イメージにコピーされます。 |
+| `hooks` | いいえ | `[]` | `hooks/enable-my-app.sh` などのスクリプトのワークスペースパス。SiMa.ai のフックの後に一覧の順で `sh` により実行され、`$1` は rootfs です（[カスタマイズ](#customization)）。`hooks/` 内のスクリプトは一覧に記載したものだけが実行されます。フックが失敗するとビルドは停止します。 |
+| `signing.ca` | いいえ | `keys/ca.crt` | ボードが信頼する CA 証明書。ビルドはこれを `/etc/swupdate/swupdate.crt` としてインストールし、存在しない場合は停止します。`--dev` ではビルドはこれを無視し、使い捨ての CA をインストールします。`pib sign` は署名証明書をこれと照合し、`pib verify` はこれでバンドルを検証します。ファイルは自社の CA 証明書である必要があります。pib はそのままコピーします。 |
+| `signing.cert` | いいえ | なし（`pib init` が `keys/swu-signing.crt` を書き込み） | `pib sign` と `pib build --sign` が署名に使う証明書。`--cert` と `SWU_SIGNING_CERT` の次に参照されます。通常の `pib build` では使用しません。 |
+| `signing.key` | いいえ | なし（`pib init` が `keys/swu-signing.key` を書き込み） | `pib sign` と `pib build --sign` が署名に使う鍵。`--pkcs11`、`--key`、`SWU_SIGNING_KEY` の次に参照されます。`pkcs11:` URI を指定するとトークン上の鍵を選択します。通常の `pib build` では使用しません。 |
+| `debs.key` | `custom-debs/` 使用時 | なし（`pib init` が `keys/debs-signing.asc` を書き込み） | OpenPGP 公開鍵。すべての `custom-debs/<name>.deb` に、この鍵による `<name>.deb.sig` が必要です。ファイル内の最初の鍵だけが有効です。 |
+| `encryption.key` | いいえ | なし | `pib keys payload` のファイル。`pib build` はこれを `/etc/swupdate/aes.key` としてイメージに入れ、`pib sign --encrypt` はこれでルートとブートのペイロードを暗号化します。ただし `--aes-key` で別のファイルを指定した場合はそのファイルを使います（[署名](#signing)）。 |
+| `vendor` | いいえ | なし | `/etc/buildinfo` に `VENDOR` として、またマニフェストに書き込まれる 1 行。引用符で囲んでください。YAML は `007` を `7` に、`true` を `True` に変換します。 |
+| `swu.description` | いいえ | リリースの `sw-description` | 独自の `sw-description` のワークスペースパス。`configs/images/files/sw-description` のコピーから始めてください。`@@VERSION@@` と `@@HW_COMPAT@@` を保持し、各成果物の sha256 を `@@<name>@@` で指定し、バンドルのメンバー（`rootfs.ext4.gz`、`boot.vfat.gz`、`boot0.be`、`swu-os-marker`、`sbom.cdx.json`、更新スクリプト）だけをインストールし、`boot0.be` と `sbom.cdx.json` を列挙する必要があります。 |
+| `swu.script` | いいえ | リリースの `update_modalix.sh` | インストール時にボードで実行される独自の更新スクリプト。別のファイル名のスクリプトには、それをインストールする `swu.description` が必要です。 |
+| `sources` | いいえ | Debian trixie と eLxr bianca | 3 つの Debian の行と eLxr の行を置き換える、空でない APT ソース行の一覧。SiMa.ai の行と `custom-debs/` のリポジトリは残ります。 |
+| `sima_source` | いいえ | SiMa.ai のリリースリポジトリ | SiMa.ai の行を置き換える 1 行の APT ソース行。tRoot を含め、イメージがインストールする SiMa.ai パッケージを決めます。そのため、`securepalette` の `troot-<target>-pib` は、このリポジトリが提供するバージョンである必要があります。`signed-by=` にはコンテナが読み取れるキーリングを指定してください。SiMa.ai のものは `/usr/share/keyrings/simaai-public.gpg` です。`pib package` はこれを、リリースの `linux-libc-dev` の取得にだけ使い、カーネルの uapi ヘッダーと比較します。 |
+
+`sources` または `sima_source` を設定すると、tRoot が SiMa.ai から、ATF が SiMa.ai または自社のパッケージから取得されているかの確認も無効になります。
 
 カスタム Debian パッケージには、`image.yaml` の `debs.key` で受け入れられる分離署名が必要です。`pib sign-debs` は生成した Debian 署名鍵を使用します。既存の GPG 識別情報を使用する場合は、公開鍵を `keys/debs-signing.asc` にエクスポートし、外部でパッケージに署名してビルド前に `pib verify-debs` を実行します。
 

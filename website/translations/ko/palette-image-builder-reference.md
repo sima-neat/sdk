@@ -59,7 +59,7 @@ pib build --sign
 | 명령 | 용도 |
 |---|---|
 | `pib doctor` | 도구, 공간, 루프 장치, device-mapper, 에뮬레이션 확인 |
-| `pib init DIR --flavor minimal` | 프로젝트 생성. minimal, palette 지원 |
+| `pib init DIR --flavor minimal` | 프로젝트 생성. minimal, palette, securepalette 지원 |
 | `pib init DIR --example custom-image` | 완전한 샘플 명세와 입력 복사 |
 | `pib shell` | 현재 프로젝트를 마운트한 컨테이너 셸 열기 |
 | `pib keys init --cn NAME` | CA, SWU (software update package) 리프 인증서, Debian 서명 정보 생성 |
@@ -109,7 +109,7 @@ Modalix eMMC/SD 이미지는 GPT 부트 파티션과 루트 파일 시스템 및
 
 | 볼륨 | 크기 | 파일 시스템 | 목적 |
 |---|---|---|---|
-| `rootfs.A` | `minimal`은 1.5 GiB, `palette`는 5.5 GiB | ext4 | 슬롯 A 루트 파일 시스템 |
+| `rootfs.A` | `minimal`은 1.5 GiB, `palette`와 `securepalette`는 5.5 GiB | ext4 | 슬롯 A 루트 파일 시스템 |
 | `rootfs.B` | `rootfs.A`와 동일 | 내용 기록 후 ext4 | 슬롯 B 루트 파일 시스템. 초기 상태는 `slots`에 따라 결정 |
 | `data` | 두 rootfs 슬롯 공간을 예약한 뒤 남은 LVM 용량 | ext4 | 일반 저장소. 첫 부팅 시 확장 |
 
@@ -133,6 +133,7 @@ Modalix eMMC/SD 이미지는 GPT 부트 파티션과 루트 파일 시스템 및
 
 ```yaml
 base: minimal
+target: modalix
 release: 3.0.0
 version: 3.0.0.2
 packages:
@@ -157,7 +158,35 @@ systemctl --root="$1" enable my-app.service
 
 훅은 SiMa 훅과 패키지 설치 후 지정한 순서로 `sh`를 통해 실행됩니다. `$1`은 rootfs 디렉터리입니다. 그 아래에 쓰거나 `systemctl --root="$1"`을 사용하세요. `chroot "$1"`은 이미지의 ARM64 프로그램을 실행합니다. 훅에는 영숫자와 `_ . / + -`만 포함하는 작업 공간 상대 경로를 사용하세요.
 
-다른 패키지의 필수 의존성을 제거하면 APT 해결이 실패합니다. `swupdate`나 palette의 `kea`처럼 보드 훅에 필요한 패키지는 유지하세요. `palette`에서 `minimal`로 변경하면 이미지 크기와 기본 패키지 구성도 바뀝니다.
+`packages.remove`로는 플레이버가 나열한 패키지나 다른 패키지가 의존하는 패키지를 제외할 수 없으며, APT가 빌드를 중단합니다. 아무것도 요구하지 않는 패키지를 제외하거나 대안이 있는 의존성의 방향을 바꾸는 용도로만 쓸 수 있습니다. 원하는 대안을 추가하세요. `palette`에서 `minimal`로 변경하면 이미지 크기와 기본 패키지 구성도 바뀝니다.
+
+### image.yaml 필드
+
+pib는 알 수 없는 필드를 거부합니다. 생략한 필드는 표의 기본값을 사용하며, "없음"은 기본값이 없다는 뜻입니다. `image.yaml`의 경로는 작업 공간 기준 상대 경로이며 작업 공간 안에 있어야 합니다. 컨테이너는 호스트의 나머지 부분을 볼 수 없습니다.
+
+| 필드 | 필수 | 기본값 | 역할 |
+|---|---|---|---|
+| `base` | 예 | `pib init --flavor`(기본값 `palette`) | 플레이버: `minimal`, `palette`, `securepalette`. `configs/images/image-<base>-<target>.yaml`을 선택하고 결과물 이름을 `elxr-<base>-<target>-<version>-*`로 정합니다. `securepalette`는 보안 tRoot를 설치하며, `--dev`가 없으면 재키잉합니다([자체 키를 사용하는 securepalette](#securepalette-on-your-keys)). |
+| `target` | 예 | `pib init --target`(기본값 `modalix`) | 보드 제품군. 제공되는 것은 `modalix`뿐입니다. |
+| `slots` | 아니요 | `ab` | 소문자 `ab` 또는 `a`. `a`는 디스크 이미지에서 `rootfs.B`를 제외하며, A/B 업데이트는 그대로 동작합니다([슬롯 초기 구성](#slot-population)). |
+| `release` | 예 | `pib init`이 기록 | SiMa.ai 릴리스, `<major>.<minor>.<patch>`. 컨테이너의 릴리스와 같아야 합니다. 패키지를 선택하지는 않으며, 패키지는 `sima_source`에서 가져옵니다. |
+| `version` | 예 | `<release>.1`, `pib init`이 기록 | `<release>.<build>`. 각 부분은 0~65535, 빌드는 1 이상이며 접미사는 없습니다(`--dev`가 `+dev`를 추가). 결과물 이름, 번들 버전, `/etc/buildinfo`의 `DISTRO_VERSION`이 되며, 보드는 실행 중인 버전보다 오래된 업데이트를 거부합니다. 배포하는 번들마다 빌드 번호를 올리세요. |
+| `packages.add` | 아니요 | `[]` | 플레이버 목록과 함께 설치할 Debian 패키지 이름(`.deb` 파일 아님). 의존성은 설치하지만 권장 패키지는 설치하지 않습니다. APT가 찾을 수 없는 이름은 빌드를 중단합니다. `custom-debs/`의 패키지는 무언가가 그 이름을 요청할 때만 설치되며, 이때는 저장소 버전보다 `custom-debs/` 버전이 우선합니다. |
+| `packages.remove` | 아니요 | `[]` | 이미지에서 제외할 패키지 이름. 위의 참고 사항을 확인하세요. |
+| `overlay` | 아니요 | `overlay` | 작업 공간 안의 폴더. SiMa.ai 오버레이 후, 패키지 설치 전에 `/` 위에 복사됩니다. 패키지는 `/etc` 외부의 오버레이 파일을 교체하고, SiMa.ai 훅은 `/etc/hostname`을 쓰고 옵션에 `defaults`가 포함된 루트가 아닌 `/etc/fstab` 항목에 `nofail`을 추가하며 SSH 호스트 키를 제거합니다. pib의 `/etc/swupdate.cfg`, `/etc/swupdate/swupdate.crt`, `/etc/swupdate/aes.key`가 항상 우선합니다. 빈 폴더는 아무것도 추가하지 않으며, 기본값 `overlay`만 없어도 됩니다. `keys`, `build` 등 비밀 정보가 있는 폴더를 지정하지 마세요. 이미지에 복사됩니다. |
+| `hooks` | 아니요 | `[]` | `hooks/enable-my-app.sh` 같은 스크립트의 작업 공간 경로. SiMa.ai 훅 후 목록 순서대로 `sh`로 실행되며 `$1`은 rootfs입니다([사용자 지정](#customization)). `hooks/`의 스크립트는 목록에 있을 때만 실행됩니다. 실패한 훅은 빌드를 중단합니다. |
+| `signing.ca` | 아니요 | `keys/ca.crt` | 보드가 신뢰하는 CA 인증서. 빌드는 이를 `/etc/swupdate/swupdate.crt`로 설치하며, 파일이 없으면 중단합니다. `--dev`를 사용하면 빌드는 이를 무시하고 일회용 CA를 대신 설치합니다. `pib sign`은 서명 인증서를 이 CA로 확인하고 `pib verify`는 번들을 이 CA로 검사합니다. pib는 파일을 그대로 복사하므로 반드시 사용자의 CA 인증서여야 합니다. |
+| `signing.cert` | 아니요 | 없음(`pib init`이 `keys/swu-signing.crt` 기록) | `pib sign`과 `pib build --sign`이 서명에 쓰는 인증서. `--cert`와 `SWU_SIGNING_CERT` 다음 순위입니다. 일반 `pib build`는 사용하지 않습니다. |
+| `signing.key` | 아니요 | 없음(`pib init`이 `keys/swu-signing.key` 기록) | `pib sign`과 `pib build --sign`이 서명에 쓰는 키. `--pkcs11`, `--key`, `SWU_SIGNING_KEY` 다음 순위이며, `pkcs11:` URI는 토큰의 키를 선택합니다. 일반 `pib build`는 사용하지 않습니다. |
+| `debs.key` | `custom-debs/` 사용 시 | 없음(`pib init`이 `keys/debs-signing.asc` 기록) | 모든 `custom-debs/<name>.deb`에 이 키로 만든 `<name>.deb.sig`가 있어야 하는 OpenPGP 공개 키. 파일의 첫 번째 키만 사용합니다. |
+| `encryption.key` | 아니요 | 없음 | `pib keys payload` 파일. `pib build`는 이를 이미지에 `/etc/swupdate/aes.key`로 넣고, `pib sign --encrypt`는 이 키로 루트 및 부트 페이로드를 암호화합니다. 단, `--aes-key`가 다른 파일을 지정하면 그 파일을 사용합니다([서명](#signing)). |
+| `vendor` | 아니요 | 없음 | `/etc/buildinfo`에 `VENDOR`로, 매니페스트에 기록되는 한 줄. 따옴표로 감싸세요. YAML은 `007`을 `7`로, `true`를 `True`로 바꿉니다. |
+| `swu.description` | 아니요 | 릴리스의 `sw-description` | 사용자 `sw-description`의 작업 공간 경로. `configs/images/files/sw-description`의 복사본에서 시작하세요. `@@VERSION@@`과 `@@HW_COMPAT@@`를 유지하고, 각 아티팩트의 sha256을 `@@<name>@@`로 지정하며, 번들 구성원(`rootfs.ext4.gz`, `boot.vfat.gz`, `boot0.be`, `swu-os-marker`, `sbom.cdx.json`, 업데이트 스크립트)만 설치하고 `boot0.be`와 `sbom.cdx.json`을 나열해야 합니다. |
+| `swu.script` | 아니요 | 릴리스의 `update_modalix.sh` | 설치 중 보드에서 실행되는 사용자 업데이트 스크립트. 파일 이름이 다르면 이를 설치하는 `swu.description`이 필요합니다. |
+| `sources` | 아니요 | Debian trixie 및 eLxr bianca | 세 개의 Debian 줄과 eLxr 줄을 대체하는, 비어 있지 않은 APT 소스 줄 목록. SiMa.ai 줄과 `custom-debs/` 저장소는 유지됩니다. |
+| `sima_source` | 아니요 | SiMa.ai 릴리스 저장소 | SiMa.ai 줄을 대체하는 APT 소스 한 줄. tRoot를 포함해 이미지가 설치할 SiMa.ai 패키지를 결정하므로, `securepalette`의 `troot-<target>-pib`는 이 저장소가 제공하는 버전이어야 합니다. `signed-by=`에는 컨테이너가 읽을 수 있는 키링을 지정해야 하며, SiMa.ai의 키링은 `/usr/share/keyrings/simaai-public.gpg`입니다. `pib package`는 릴리스의 `linux-libc-dev`를 가져올 때만 이를 사용하며, 커널의 uapi 헤더를 이것과 비교합니다. |
+
+`sources`나 `sima_source`를 설정하면 tRoot가 SiMa.ai에서, ATF가 SiMa.ai 또는 사용자 패키지에서 왔는지 확인하는 검사도 꺼집니다.
 
 사용자 지정 Debian 패키지는 `image.yaml`의 `debs.key`로 검증할 수 있는 분리 서명이 필요합니다. `pib sign-debs`는 생성한 Debian 서명 키를 사용합니다. 기존 GPG 서명 정보를 쓰려면 공개 키를 `keys/debs-signing.asc`로 내보내고 외부에서 패키지를 서명한 뒤 빌드 전에 `pib verify-debs`를 실행하세요.
 

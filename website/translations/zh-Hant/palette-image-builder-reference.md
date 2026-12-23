@@ -59,7 +59,7 @@ pib build --sign
 | 命令 | 用途 |
 |---|---|
 | `pib doctor` | 檢查工具、空間、迴路裝置、device-mapper 與模擬功能 |
-| `pib init DIR --flavor minimal` | 建立專案；支援 minimal、palette |
+| `pib init DIR --flavor minimal` | 建立專案；支援 minimal、palette、securepalette |
 | `pib init DIR --example custom-image` | 複製完整範例規格與輸入 |
 | `pib shell` | 開啟已掛載目前專案的容器殼層 |
 | `pib keys init --cn NAME` | 產生 CA、SWU (software update package) 終端憑證與 Debian 簽署身分 |
@@ -109,7 +109,7 @@ Modalix eMMC/SD 映像使用 GPT 開機分割區，以及存放根檔案系統�
 
 | 磁碟區 | 大小 | 檔案系統 | 用途 |
 |---|---|---|---|
-| `rootfs.A` | `minimal` 為 1.5 GiB；`palette` 為 5.5 GiB | ext4 | A 槽根檔案系統 |
+| `rootfs.A` | `minimal` 為 1.5 GiB；`palette` 與 `securepalette` 為 5.5 GiB | ext4 | A 槽根檔案系統 |
 | `rootfs.B` | 與 `rootfs.A` 相同 | 寫入內容後為 ext4 | B 槽根檔案系統，初始內容取決於 `slots` |
 | `data` | 為兩個 rootfs 槽預留空間後剩餘的 LVM 容量 | ext4 | 一般儲存空間，首次開機時擴展 |
 
@@ -133,6 +133,7 @@ Modalix eMMC/SD 映像使用 GPT 開機分割區，以及存放根檔案系統�
 
 ```yaml
 base: minimal
+target: modalix
 release: 3.0.0
 version: 3.0.0.2
 packages:
@@ -157,7 +158,35 @@ systemctl --root="$1" enable my-app.service
 
 掛鉤會在 SiMa 掛鉤與套件安裝後，依序透過 `sh` 執行。`$1` 是 rootfs 目錄。請寫入該目錄下，或使用 `systemctl --root="$1"`；`chroot "$1"` 會執行映像中的 ARM64 程式。掛鉤使用工作區相對路徑，字元限英數字與 `_ . / + -`。
 
-移除其他套件需要的依賴項目會使 APT 解析失敗。請保留開發板掛鉤需要的套件，例如 `swupdate` 與 palette 的 `kea`。從 `palette` 改成 `minimal` 也會改變映像大小與預設套件。
+`packages.remove` 無法移除 flavor 列出或其他套件依賴的套件：APT 會停止建置。它只能排除沒有任何套件需要的套件，或引導有替代選項的依賴項目；請加入您要的替代套件。從 `palette` 改成 `minimal` 也會改變映像大小與預設套件。
+
+### image.yaml 欄位
+
+pib 會拒絕未知欄位。省略的欄位採用表中的預設值；「無」表示沒有預設值。`image.yaml` 中的路徑相對於工作區，且必須位於工作區內：容器看不到主機的其他部分。
+
+| 欄位 | 必填 | 預設值 | 作用 |
+|---|---|---|---|
+| `base` | 是 | `pib init --flavor`（預設為 `palette`） | flavor：`minimal`、`palette` 或 `securepalette`。它選取 `configs/images/image-<base>-<target>.yaml`，並將輸出命名為 `elxr-<base>-<target>-<version>-*`。`securepalette` 會安裝安全 tRoot，不加 `--dev` 時會換成您的金鑰（[使用自有金鑰的 securepalette](#securepalette-on-your-keys)）。 |
+| `target` | 是 | `pib init --target`（預設為 `modalix`） | 開發板系列；目前只提供 `modalix`。 |
+| `slots` | 否 | `ab` | `ab` 或 `a`，小寫。`a` 會讓磁碟映像不含 `rootfs.B`；A/B 更新仍可運作（[槽位初始內容](#slot-population)）。 |
+| `release` | 是 | 由 `pib init` 寫入 | SiMa.ai 版本，格式為 `<major>.<minor>.<patch>`。必須與容器的版本相同。它不決定套件：套件來自 `sima_source`。 |
+| `version` | 是 | `<release>.1`，由 `pib init` 寫入 | `<release>.<build>`，每個部分為 0 到 65535，build 至少為 1，且不帶後綴（`--dev` 會加上 `+dev`）。它用於命名輸出，並成為更新套件版本與 `/etc/buildinfo` 的 `DISTRO_VERSION`；開發板會拒絕比目前執行版本更舊的更新。您發佈的每個更新套件都要提高 build。 |
+| `packages.add` | 否 | `[]` | Debian 套件名稱（不是 `.deb` 檔案），與 flavor 的清單一起安裝，包含其依賴項目但不含推薦套件。APT 找不到的名稱會停止建置。`custom-debs/` 中的套件只有在有項目要求其名稱時才會安裝，此時其 `custom-debs/` 版本優先於套件庫中的版本。 |
+| `packages.remove` | 否 | `[]` | 排除於映像外的套件名稱；請參閱上方說明。 |
+| `overlay` | 否 | `overlay` | 工作區內的資料夾，在 SiMa.ai 的覆蓋內容之後、套件之前複製到 `/`：套件會取代 `/etc` 以外的覆蓋檔案；SiMa.ai 的掛鉤會寫入 `/etc/hostname`、為選項含 `defaults` 的非 root `/etc/fstab` 項目加上 `nofail` 並移除 SSH 主機金鑰；pib 的 `/etc/swupdate.cfg`、`/etc/swupdate/swupdate.crt` 與 `/etc/swupdate/aes.key` 一律優先。空資料夾不會加入任何內容；只有預設的 `overlay` 可以不存在。切勿指定 `keys`、`build` 或其他存放機密的資料夾：它會被複製到映像中。 |
+| `hooks` | 否 | `[]` | 指令碼的工作區路徑，例如 `hooks/enable-my-app.sh`，在 SiMa.ai 的掛鉤之後依清單順序以 `sh` 執行，`$1` 為 rootfs（[自訂](#customization)）。`hooks/` 中的指令碼只有列出才會執行。掛鉤失敗會停止建置。 |
+| `signing.ca` | 否 | `keys/ca.crt` | 開發板信任的 CA 憑證：建置會將其安裝為 `/etc/swupdate/swupdate.crt`，缺少時便會停止。使用 `--dev` 時，建置會忽略它，改為安裝一次性 CA。`pib sign` 以它檢查簽署憑證，`pib verify` 以它檢查更新套件。此檔案必須是您的 CA 憑證：pib 會原樣複製。 |
+| `signing.cert` | 否 | 無（`pib init` 會寫入 `keys/swu-signing.crt`） | `pib sign` 與 `pib build --sign` 用來簽署的憑證，優先順序在 `--cert` 與 `SWU_SIGNING_CERT` 之後。單純的 `pib build` 不使用它。 |
+| `signing.key` | 否 | 無（`pib init` 會寫入 `keys/swu-signing.key`） | `pib sign` 與 `pib build --sign` 用來簽署的金鑰，優先順序在 `--pkcs11`、`--key` 與 `SWU_SIGNING_KEY` 之後；`pkcs11:` URI 會選取權杖上的金鑰。單純的 `pib build` 不使用它。 |
+| `debs.key` | 使用 `custom-debs/` 時 | 無（`pib init` 會寫入 `keys/debs-signing.asc`） | OpenPGP 公開金鑰，每個 `custom-debs/<name>.deb` 都必須有由它產生的 `<name>.deb.sig`。只有檔案中的第一把金鑰有效。 |
+| `encryption.key` | 否 | 無 | `pib keys payload` 檔案。`pib build` 將其放入映像中作為 `/etc/swupdate/aes.key`；`pib sign --encrypt` 以它加密 root 與 boot 承載內容，除非 `--aes-key` 指定了其他檔案（[簽署](#signing)）。 |
+| `vendor` | 否 | 無 | 寫入 `/etc/buildinfo` 作為 `VENDOR` 並寫入資訊清單的一行文字。請加上引號：YAML 會將 `007` 轉為 `7`、將 `true` 轉為 `True`。 |
+| `swu.description` | 否 | 版本內附的 `sw-description` | 您的 `sw-description` 的工作區路徑；請從 `configs/images/files/sw-description` 的副本開始。它必須保留 `@@VERSION@@` 與 `@@HW_COMPAT@@`，以 `@@<name>@@` 提供每個產物的 sha256，只安裝更新套件成員（`rootfs.ext4.gz`、`boot.vfat.gz`、`boot0.be`、`swu-os-marker`、`sbom.cdx.json`、更新指令碼），並列出 `boot0.be` 與 `sbom.cdx.json`。 |
+| `swu.script` | 否 | 版本內附的 `update_modalix.sh` | 您的更新指令碼，安裝期間在開發板上執行。使用其他檔名時，需要有會安裝它的 `swu.description`。 |
+| `sources` | 否 | Debian trixie 與 eLxr bianca | 非空的 APT 來源行清單，取代三個 Debian 來源行與 eLxr 來源行。SiMa.ai 的來源行與 `custom-debs/` 套件庫會保留。 |
+| `sima_source` | 否 | SiMa.ai 的版本套件庫 | 一行 APT 來源，取代 SiMa.ai 的來源行。它決定映像安裝哪些 SiMa.ai 套件，包括 tRoot，因此 `securepalette` 的 `troot-<target>-pib` 必須是此套件庫提供的版本。其 `signed-by=` 必須指定容器可讀取的金鑰圈；SiMa.ai 的是 `/usr/share/keyrings/simaai-public.gpg`。`pib package` 只用它下載該版本的 `linux-libc-dev`，以便與核心的 uapi 標頭比對。 |
+
+設定 `sources` 或 `sima_source` 也會關閉檢查 tRoot 是否來自 SiMa.ai、ATF 是否來自 SiMa.ai 或您的套件。
 
 自訂 Debian 套件需要可由 `image.yaml` 的 `debs.key` 接受的分離式簽章。`pib sign-debs` 使用產生的 Debian 簽署金鑰。若使用既有 GPG 身分，將公開金鑰匯出到 `keys/debs-signing.asc`，於外部簽署套件，並在建置前執行 `pib verify-debs`。
 

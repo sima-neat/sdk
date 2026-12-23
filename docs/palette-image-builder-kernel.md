@@ -4,7 +4,7 @@ Build custom Modalix kernel Debian packages with `pib package`. Compilation runs
 
 First follow [Custom Image Workflow](palette-image-builder.md) through project creation, image configuration, signing setup, and board login. Return here **before building the image**, and run these commands from that project directory on your computer.
 
-This flow supports `minimal` and `palette`. Custom U-Boot, ATF (Arm Trusted Firmware), tRoot, and `securepalette` builds are outside this flow.
+This flow supports `minimal` and `palette`, optionally with your own U-Boot and ATF (Arm Trusted Firmware): see [Optional: U-Boot and ATF](#optional-u-boot-and-atf). A `securepalette` image on your own keys needs both, plus a re-keyed tRoot: see [Your own boot firmware](palette-image-builder-reference.md#your-own-boot-firmware).
 
 ## 1. Choose and commit the kernel source
 
@@ -62,6 +62,17 @@ Expected files in `custom-debs/`:
 For `palette` projects, PIB also rebuilds the smifb and lttng module packages against the new kernel headers.
 
 Review the final messages before continuing. A missing FIT or different SiMa UAPI headers is a compatibility issue to investigate, not evidence that the image is ready to boot. A valid FIT signature also does not configure the board’s bootloader trust or establish secure-boot enforcement.
+
+## Optional: U-Boot and ATF
+
+Every flavor boots the same kernel, U-Boot and ATF; only the tRoot differs. To ship U-Boot and ATF built with your own keys, create the ROT key once, then build ATF in a separate run from the kernel:
+
+```bash
+pib keys rot
+pib package -p atf
+```
+
+`-p atf` first builds U-Boot with the kernel's FIT key, then builds ATF, whose `fip.bin` carries that U-Boot and is signed with `keys/rot-key.pem`. It puts `u-boot-modalix` and `atf-modalix` in `custom-debs/`. Keep the two together: `pib build` refuses a custom U-Boot without the ATF built with it. Only `securepalette` makes the board enforce these keys. See [Building U-Boot and ATF](palette-image-builder-reference.md#building-u-boot-and-atf).
 
 ## 3. Include the kernel in your image
 
