@@ -49,6 +49,7 @@ Set these optional variables in the host shell that runs `pib`. File paths must 
 |---|---|---|
 | `PIB_IMAGE` | All commands | Override the installed container image with an explicit image tag or digest. |
 | `PIB_CREDENTIALS` | `pib build` | File containing `root:<hash>` and `sima:<hash>` password hashes. Without it, fresh images lock both passwords; existing boards may retain credentials in their persistent overlay. |
+| `PIB_AIC_LICENSE`, `PIB_AICTOOL`, `PIB_AIC_HW_CFG`, `PIB_AIC_SW_CFG`, `PIB_AIC_APP_CFG` | `pib build` (securepalette) | `aictool`, its Modalix licence file (`dss_semc_aic.lic`) and its configuration files (`dss_semc_aic_hw.cfg`, `dss_semc_aic_sw.cfg`, `dss_semc_aic_sw_app_0.cfg`), which SiMa.ai provides only under NDA and PIB does not include. Re-keying the secure tRoot without `--dev` needs all five. |
 | `SWU_SIGNING_KEY`, `SWU_SIGNING_CERT` | `pib sign`, `pib build --sign` | External signing key and certificate. The key can be a `pkcs11:` URI. Defaults come from the project signing configuration; the certificate must chain to the image’s trusted CA (certificate authority). |
 | `PIB_CONFIGS` | `pib init` | Advanced: use an external image configuration directory instead of bundled configurations. |
 | `PIB_PCSCD_DIR` | Signing commands | Override the Docker host’s pcscd socket directory; default `/run/pcscd`. Requires a socket accessible to the Linux container. |
@@ -56,7 +57,7 @@ Set these optional variables in the host shell that runs `pib`. File paths must 
 | `PIB_KERNEL_URL`, `PIB_KERNEL_REF` | `pib package` | Kernel repository (an https URL without credentials) and branch or commit to build on every run. `--kernel-url` and `--kernel-ref` override them for one run. |
 | `PIB_KERNEL_SRC` | `pib package` | Git repository on the host, a checkout or a bare repository, holding your kernel; mounted read-only. Use it for a private repository or commits not pushed anywhere. |
 | `PIB_PKGBUILD_SRC` | `pib package` | Checkout holding the package-building tools (`pkgbuild/`) and package configurations (`configs/packages/`), used instead of the ones in the PIB image. Only those two directories are mounted, read-only. |
-| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | Parallel compile jobs; compiler cache size (default `5G`); Docker volume for the package build work tree, package repository and cache (default `pib-package-<uid>`). |
+| `PIB_PACKAGE_JOBS`, `PIB_CCACHE_SIZE`, `PIB_PACKAGE_VOLUME` | `pib package` | Parallel compile jobs; compiler cache size (default `5G`); Docker volume for the package build work tree, package repository and cache (default `pib-package-<uid>`; ATF builds use `<volume>-atf`). |
 
 ## Commands
 
@@ -79,17 +80,19 @@ The cache can contain your custom packages; keep it in your own user directory.
 | Command | Purpose |
 |---|---|
 | `pib doctor` | Check tools, storage, loop devices, device-mapper, and emulation |
-| `pib init DIR --flavor minimal` | Create a project; flavors: minimal, palette |
+| `pib init DIR --flavor minimal` | Create a project; flavors: minimal, palette, securepalette |
 | `pib init DIR --example custom-image` | Copy the complete sample image spec and inputs |
 | `pib shell` | Open the selected container with the current project mounted |
 | `pib keys init --cn NAME` | Generate CA, SWU (software update package) signing leaf, and Debian signing identity |
 | `pib keys renew --cn NAME` | Renew the leaf using the existing CA |
 | `pib keys fit` | Generate the key pair that signs kernel FIT images built by `pib package` |
+| `pib keys rot` | Generate the ROT key that signs ATF's `fip.bin` and that securepalette's tRoot anchors |
+| `pib keys troot` | Generate securepalette's tRoot encryption key (the one the board is fused with) and image key |
 | `pib package -p linux` | Build the kernel, and palette's kernel-module packages, into `custom-debs/` |
 | `pib sign-debs` / `pib verify-debs` | Sign/check local Debian packages |
 | `pib build [--sign] [--supplier NAME]` | Build, optionally sign and verify |
 | `pib sign [FILE]` | Sign a bundle; defaults to the current project version |
-| `pib verify [FILE] [--ca CRT] [--manifest JSON]` | Verify signature and payloads; infer project defaults and an adjacent manifest |
+| `pib verify [FILE] [--ca CRT] [--manifest JSON] [--ik KEY] [--rotpk KEY] [--fitk CRT]` | Verify signature and payloads; infer project defaults and an adjacent manifest; check the boot keys (see Signing) |
 | `pib diff --against MANIFEST` | Show package differences against a previous build |
 | `pib clean [--yes]` | Inspect/remove leftover build loop devices and volume groups |
 
@@ -98,7 +101,7 @@ workspace mounts, and explicitly selected external files. `build`, `doctor`,
 `clean`, and the interactive shell use privileged device access; signing,
 verification, key generation, and project creation do not need it. `pib package`
 runs unprivileged and sees the project read-only, except `custom-debs/`; of
-`keys/` it sees only the kernel FIT key pair.
+`keys/` it sees only the kernel FIT key pair, and `rot-key.pem` when it builds ATF.
 
 ## Build outputs
 
@@ -139,7 +142,7 @@ The logical volumes reside inside partition 3.
 
 | Volume | Size | File system | Purpose |
 |---|---|---|---|
-| `rootfs.A` | 1.5 GiB for `minimal`; 5.5 GiB for `palette` | ext4 | Slot A root filesystem |
+| `rootfs.A` | 1.5 GiB for `minimal`; 5.5 GiB for `palette` and `securepalette` | ext4 | Slot A root filesystem |
 | `rootfs.B` | Same size as `rootfs.A` | ext4 when populated | Slot B root filesystem; initial population depends on `slots` |
 | `data` | Remaining LVM capacity after space for both rootfs slots is reserved | ext4 | General storage, expanded on first boot |
 
@@ -166,6 +169,7 @@ you are developing board support.
 
 ```yaml
 base: minimal
+target: modalix
 release: 3.0.0
 version: 3.0.0.2
 packages:
@@ -191,9 +195,41 @@ Hooks execute with `sh`, in order, after SiMa's hooks and package installation.
 `chroot "$1"` executes an ARM64 program in the image. Use workspace-relative hook
 paths containing only letters, digits, `_ . / + -`.
 
-Removing a package required by another package causes APT resolution to fail.
-Retain packages that board hooks require, such as `swupdate` and palette's `kea`.
+`packages.remove` cannot drop a package that the flavor lists or that another
+package depends on: APT stops the build. It only keeps out a package that nothing
+requires, or steers a dependency that has alternatives; add the alternative you want.
 Changing from `palette` to `minimal` also changes image sizes and package defaults.
+
+### image.yaml fields
+
+pib refuses an unknown field. A field left out takes the default in the table;
+"none" means it has no default. Paths in `image.yaml` are relative to the
+workspace and must lie inside it: the container does not see the rest of the host.
+
+| Field | Required | Default | What it does |
+|---|---|---|---|
+| `base` | yes | `pib init --flavor` (default `palette`) | The flavor: `minimal`, `palette` or `securepalette`. It selects `configs/images/image-<base>-<target>.yaml` and names the outputs `elxr-<base>-<target>-<version>-*`. `securepalette` installs the secure tRoot and, without `--dev`, re-keys it ([securepalette on your keys](#securepalette-on-your-keys)). |
+| `target` | yes | `pib init --target` (default `modalix`) | The board family; `modalix` is the only one shipped. |
+| `slots` | no | `ab` | `ab` or `a`, lower case. `a` leaves `rootfs.B` out of the disk image; A/B updates still work ([Slot population](#slot-population)). |
+| `release` | yes | written by `pib init` | The SiMa.ai release, `<major>.<minor>.<patch>`. It must equal the container's release. It does not choose the packages: they come from `sima_source`. |
+| `version` | yes | `<release>.1`, written by `pib init` | `<release>.<build>`, every part 0 to 65535 and the build at least 1, with no suffix (`--dev` adds `+dev`). It names the outputs, becomes the bundle version and `/etc/buildinfo` `DISTRO_VERSION`, and boards refuse an update older than the version they run. Raise the build for every bundle you ship. |
+| `packages.add` | no | `[]` | Debian package names (not `.deb` files) installed with the flavor's list, with their dependencies but not their recommendations. A name APT cannot find stops the build. A package in `custom-debs/` is installed only when something asks for its name, and then its `custom-debs/` version wins over the repositories'. |
+| `packages.remove` | no | `[]` | Package names kept out of the image; see the note above. |
+| `overlay` | no | `overlay` | A folder inside the workspace, copied over `/` after SiMa.ai's overlays and before the packages: packages replace overlay files outside `/etc`, SiMa.ai's hooks write `/etc/hostname`, add `nofail` to the non-root `/etc/fstab` entries whose options include `defaults` and remove the SSH host keys, and pib's `/etc/swupdate.cfg`, `/etc/swupdate/swupdate.crt` and `/etc/swupdate/aes.key` always win. An empty folder adds nothing; only the default `overlay` may be missing. Never name `keys`, `build` or another folder holding secrets: it is copied into the image. |
+| `hooks` | no | `[]` | Workspace paths of scripts, such as `hooks/enable-my-app.sh`, run with `sh` in list order after SiMa.ai's hooks, with `$1` the rootfs ([Customization](#customization)). Scripts in `hooks/` run only if listed. A hook that fails stops the build. |
+| `signing.ca` | no | `keys/ca.crt` | The CA certificate boards trust: the build installs it as `/etc/swupdate/swupdate.crt` and stops if it is missing. With `--dev` the build ignores it and installs a throwaway CA instead. `pib sign` checks the signing certificate against it and `pib verify` checks the bundle with it. The file must be your CA certificate: pib copies it as it is. |
+| `signing.cert` | no | none (`pib init` writes `keys/swu-signing.crt`) | The certificate `pib sign` and `pib build --sign` sign with, after `--cert` and `SWU_SIGNING_CERT`. A plain `pib build` does not use it. |
+| `signing.key` | no | none (`pib init` writes `keys/swu-signing.key`) | The key `pib sign` and `pib build --sign` sign with, after `--pkcs11`, `--key` and `SWU_SIGNING_KEY`; a `pkcs11:` URI selects a key on a token. A plain `pib build` does not use it. |
+| `debs.key` | with `custom-debs/` | none (`pib init` writes `keys/debs-signing.asc`) | The OpenPGP public key every `custom-debs/<name>.deb` must have a `<name>.deb.sig` from. Only the first key in the file counts. |
+| `encryption.key` | no | none | The `pib keys payload` file. `pib build` puts it in the image as `/etc/swupdate/aes.key`; `pib sign --encrypt` encrypts the root and boot payloads with it, unless `--aes-key` names another file ([Signing](#signing)). |
+| `vendor` | no | none | One line written to `/etc/buildinfo` as `VENDOR` and to the manifest. Quote it: YAML turns `007` into `7` and `true` into `True`. |
+| `swu.description` | no | the release's `sw-description` | Workspace path of your `sw-description`; start from a copy of `configs/images/files/sw-description`. It must keep `@@VERSION@@` and `@@HW_COMPAT@@`, give each artifact's sha256 as `@@<name>@@`, install only bundle members (`rootfs.ext4.gz`, `boot.vfat.gz`, `boot0.be`, `swu-os-marker`, `sbom.cdx.json`, the update script) and list `boot0.be` and `sbom.cdx.json`. |
+| `swu.script` | no | the release's `update_modalix.sh` | Your update script, run on the board during installation. One with another file name needs a `swu.description` that installs it. |
+| `sources` | no | Debian trixie and eLxr bianca | A non-empty list of APT source lines that replace the three Debian lines and the eLxr line. The SiMa.ai line and the `custom-debs/` repository stay. |
+| `sima_source` | no | SiMa.ai's release repository | One APT source line that replaces SiMa.ai's. It decides which SiMa.ai packages the image installs, the tRoot included, so a `securepalette` `troot-<target>-pib` must be the version this repository serves. Its `signed-by=` must name a keyring the container can read; SiMa.ai's is `/usr/share/keyrings/simaai-public.gpg`. `pib package` uses it only to fetch the release's `linux-libc-dev`, which it compares the kernel's uapi headers with. |
+
+Setting `sources` or `sima_source` also turns off the check that the tRoot comes
+from SiMa.ai and ATF from SiMa.ai or your packages.
 
 Custom Debian packages require detached signatures accepted by `debs.key` in
 `image.yaml`. `pib sign-debs` uses the generated Debian signing key. To use an
@@ -203,9 +239,103 @@ packages with that identity externally, and use `pib verify-debs` before buildin
 Kernel packages are special: keep the release's existing kernel package name,
 found in `configs/images/image-params.yaml`. PIB selects that kernel automatically;
 it must be the only installed kernel. `pib package` builds such packages from SiMa's
-kernel source or yours; see [Building the kernel](#building-the-kernel). Local
-tRoot, ATF (Arm Trusted Firmware), and U-Boot replacement packages are rejected. The packaged U-Boot must
-match the one embedded in `fip.bin`.
+kernel source or yours; see [Building the kernel](#building-the-kernel).
+
+### Your own boot firmware
+
+You can boot U-Boot and ATF (Arm Trusted Firmware) built with your own keys:
+put prebuilt `u-boot-<target>` and `atf-<target>` packages in `custom-debs/` and
+sign them with `pib sign-debs` like any custom package, or build them with
+`pib package` (below).
+
+- A custom U-Boot needs a custom ATF built with it: the board runs the U-Boot
+  inside ATF's `fip.bin`, and the image's `/boot/u-boot.bin` must be that copy.
+- tRoot always comes from SiMa.ai's repo; a custom tRoot package is refused, except
+  securepalette's `troot-<target>-pib` (below).
+- `securepalette` takes them too. Its tRoot boots only a `fip.bin` signed with the
+  ROT key it anchors (`/boot/secure/rotpk.hash`); `pib build` refuses another.
+
+#### securepalette on your keys
+
+Without `--dev`, `pib build` puts SiMa.ai's secure tRoot on your keys. Put SiMa.ai's
+`troot-<target>-pib` package, of the same release as the `troot-<target>-secure` the
+image installs, in `custom-debs/`, sign it with `pib sign-debs`, set `PIB_AIC_LICENSE` to your `aictool`
+licence file, `PIB_AICTOOL` to your `aictool`, and `PIB_AIC_HW_CFG`, `PIB_AIC_SW_CFG` and
+`PIB_AIC_APP_CFG` to its `dss_semc_aic_hw.cfg`, `dss_semc_aic_sw.cfg` and
+`dss_semc_aic_sw_app_0.cfg`, and create the keys once:
+
+```bash
+pib keys rot      # keys/rot-key.pem: ATF signs fip.bin with it
+pib keys troot    # keys/troot-encryption.key and keys/troot-image.key
+```
+
+The `troot-<target>-secure` package from SiMa.ai's repo lists the sha256 of every file
+in the matching `troot-<target>-pib`. pib checks the package against that list before re-keying,
+and stops on any difference, or when the installed package has no list.
+
+The build writes the hash of `rot-key.pem`'s public key into the plain secure boot0,
+encrypts boot0 with the image key and the boot record, which carries the image key,
+with the encryption key, each time with a fresh random IV (never SiMa.ai's fixed
+ones). It replaces the installed `boot0.be`, `troot_blob.be` and `rotpk.hash`, and the
+manifest records boot0 as re-keyed, with the package file and its sha256.
+`out/<target>-tftp-boot-securepalette/troot_blob.be` is the SPI-NOR image.
+`pib build` stops before building when the package or a key is missing. At the end of
+the build it refuses SiMa.ai's own ROT, eFuse and image keys, a package that does not
+match the list, and a package of another release.
+
+boot0 also carries the image's own ATF: the build copies `/boot/bl1.bin` and
+`/boot/fip.bin` into boot0's BL1 and FIP regions. It checks `fip.bin` as BL1 and BL2
+do: every certificate down from `rot-key.pem`, and every image against the hash its
+certificate signs. It stops when that fails, or when either file is empty or too big
+for its region.
+
+- The board must be fused with `troot-encryption.key` before it boots this
+  tRoot. Fusing is a separate factory step; pib does not do it.
+- Program the eFuse and write `troot_blob.be` to SPI-NOR in one session, with no reset
+  between them.
+- Once fused, the board no longer boots SiMa.ai's stock tRoot, update bundles or
+  recovery images, nor a `--dev` bundle, whose boot0 carries SiMa.ai's keys.
+- Keep `troot-encryption.key` and `troot-image.key` for the life of the product: a fused
+  board boots only a tRoot encrypted with them, and updates keep its boot record.
+  `rot-key.pem` can be replaced by a later build and update. `pib keys` never
+  overwrites them.
+- The image key alone is enough to build a boot0 your boards accept, because updates
+  replace boot0 and keep the boot record: protect it like the eFuse key.
+- The key files in `keys/` are not encrypted: keep the workspace on a host you control,
+  and back the keys up.
+- `--dev` keeps SiMa.ai's tRoot and keys, so it refuses your `atf` and `u-boot`
+  packages in `custom-debs/`; SiMa.ai's U-Boot also refuses a kernel signed with your
+  FIT key.
+- Re-keying needs an x86-64 host: `aictool`, the encryption tool, is a 32-bit x86
+  program. `pib build` runs only the `aictool`, licence and configuration files it was
+  checked with, and drops the configuration files' `PKf` and `IK` lines to use your keys;
+  the launcher mounts your copies read-only.
+
+#### Building U-Boot and ATF
+
+`pib package` builds U-Boot with your FIT key, and ATF with your ROT key. ATF's
+`fip.bin` carries U-Boot as BL33, so `-p atf` builds U-Boot first in the same run.
+ATF cannot share a run with the kernel or its modules, whose source is not pinned:
+only an ATF run sees `rot-key.pem`, and it runs on a Docker volume of its own,
+`<volume>-atf` (`PIB_PACKAGE_VOLUME=<volume>-atf pib package --list` shows its state).
+They build the Release 3.0 commits of `https://github.com/SiMa-ai/sima-ai-uboot.git`
+and `https://github.com/SiMa-ai/soc-simaai-atf.git`, pinned by `commit-id` in their
+recipes (next to the kernel's in the package configurations), not the moving
+`master`: the code that sees your keys is the code that was reviewed. The build needs:
+
+| What | Where |
+|---|---|
+| `fit-signing.key`, `fit-signing.crt` (`pib keys fit`) | `<workspace>/keys/`; U-Boot carries the public key |
+| `rot-key.pem`, an unencrypted ECDSA P-384 private key (`pib keys rot`) | `<workspace>/keys/`; it signs `fip.bin` |
+
+```bash
+pib keys fit
+pib keys rot
+pib package -p linux
+pib package -p atf
+```
+
+The `.deb`s land in `custom-debs/`.
 
 Custom `swu.description` and `swu.script` overrides can replace the update
 instructions. Copy the release defaults from `configs/images/files/` first.
@@ -221,10 +351,12 @@ CA/leaf keys used for development are distinct from `--dev` mode.
 
 `pib package` builds the Modalix kernel from SiMa's public kernel source or your
 own and puts the kernel's Debian packages in
-`custom-debs/`. For palette projects it also rebuilds the kernel-module packages
-palette images carry, smifb and lttng-modules, for that kernel. The PIB image
-includes the ARM64 cross toolchain these builds use, which makes the image about
-0.6 GB larger.
+`custom-debs/`. For palette and securepalette projects it also rebuilds the
+kernel-module packages palette images carry, smifb and lttng-modules, for that
+kernel. For `securepalette`, also run `pib package -p atf` with the same FIT key:
+its U-Boot must require the kernel's FIT key. The
+PIB image includes the ARM64 cross toolchain these builds use, which makes the
+image about 0.6 GB larger.
 
 ```bash
 pib keys fit
@@ -275,6 +407,16 @@ SWU_SIGNING_KEY=/path/to/private-signing.key \
 SWU_SIGNING_CERT=/path/to/public-signing.crt pib sign
 pib verify
 ```
+
+With no options, `pib verify` checks the bundle's signature against `signing.ca`
+(default `keys/ca.crt`) and fails if that CA is missing. For `securepalette` it also
+checks, in boot order, the keys in `keys/`: boot0 opens with `troot-image.key`,
+`fip.bin` is signed with `rot-key.pem`, and U-Boot requires `fit-signing.crt`, which
+signs `fitImage`. A key missing from `keys/` is reported and skipped, and so are
+the ROT and FIT checks on a bundle signed with `--encrypt`. The boot0 check runs
+aictool, so it needs an x86-64 host and the `PIB_AIC_*` files the re-key uses;
+without them it is reported and skipped too, and `--ik` fails. `--ik`, `--rotpk`
+and `--fitk` check only the keys named; add `--ca` to check the signature too.
 
 The launcher mounts each selected external file read-only, rather than mounting
 its whole directory. `pib build --sign` also accepts these variables. For stronger
@@ -350,25 +492,23 @@ the CA. The guide's development-board bootstrap path is:
 ```bash
 BOARD=192.0.2.10
 SWU=out/your-image.swu
-scp "$SWU" keys/ca.crt "sima@$BOARD:/tmp/"
-ssh -t "sima@$BOARD" sudo swupdate -i "/tmp/$(basename "$SWU")" \
-  -k /tmp/ca.crt -e update,full
-ssh -t "sima@$BOARD" sudo reboot
+sima-cli update "$SWU" --ip "$BOARD" --signing-cert keys/ca.crt --reboot
 ```
 
 For subsequent updates, the board uses its installed CA and version policy:
 
 ```bash
-scp "$SWU" "sima@$BOARD:/tmp/"
-ssh -t "sima@$BOARD" sudo simaai-update "/tmp/$(basename "$SWU")" -e update,full
-ssh -t "sima@$BOARD" sudo reboot
+sima-cli update "$SWU" --ip "$BOARD" --reboot
 ```
 
-The update targets the inactive slot. Boot selection and watchdog rollback depend
-on the platform boot/update implementation and need hardware validation for your
-image. The default update preserves the board's writable overlay; a clean-overlay
-update can remove local credentials/settings. Follow the platform recovery guide
-for initial eMMC flashing; an SWU is not a raw disk image.
+The update targets the inactive slot. It is refused until a healthy boot has
+confirmed the running slot, because the inactive slot is still its only rollback
+target; `sudo simaai-trootctl upgrade-flag clr` confirms the running slot by hand.
+Boot selection and watchdog rollback depend on the platform boot/update
+implementation and need hardware validation for your image. The default update
+preserves the board's writable overlay; a clean-overlay update can remove local
+credentials/settings. Follow the platform recovery guide for initial eMMC
+flashing; an SWU is not a raw disk image.
 
 Use the [media and partition layout](#media-and-partition-layout) for this release.
 Do not apply older raw-partition U-Boot flashing instructions to the GPT/LVM layout.

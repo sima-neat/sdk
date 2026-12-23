@@ -1,0 +1,24 @@
+#!/usr/bin/make -f
+
+# The ATF stand-in: fip.bin (a tar) with OP-TEE as BL32 and U-Boot as BL33 from the sysroot,
+# and a ROT_KEY signature over both.
+BL32 = $(SYSROOT)/boot/tee-header_v2.bin
+BL33 = $(SYSROOT)/boot/u-boot.bin
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	test -n "$(ROT_KEY)" && test -s $(BL32) && test -s $(BL33)
+	rm -rf fip && mkdir fip
+	cp $(BL32) fip/bl32.bin && cp $(BL33) fip/bl33.bin
+	cat fip/bl32.bin fip/bl33.bin | openssl dgst -sha384 -sign $(ROT_KEY) -out fip/fip.sig
+	tar -C fip -cf fip.bin bl32.bin bl33.bin fip.sig
+
+override_dh_auto_install:
+	install -D -m 0644 fip.bin debian/atf-modalix/boot/fip.bin
+
+override_dh_auto_clean:
+	rm -rf fip fip.bin
+
+override_dh_strip override_dh_dwz override_dh_shlibdeps:

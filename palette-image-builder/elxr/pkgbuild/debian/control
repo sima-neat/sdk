@@ -1,0 +1,37 @@
+Source: sbp
+Section: python
+Priority: optional
+Maintainer: SiMa.ai Technologies, Inc. <support@sima.ai>
+Build-Depends:
+ debhelper-compat (= 13),
+ dh-sequence-python3,
+ pybuild-plugin-pyproject,
+ python3-setuptools,
+ python3-all,
+ python3-click,
+ python3-omegaconf,
+ python3-rich,
+Standards-Version: 4.7.0
+Homepage: https://sima.ai
+
+Package: python3-sbp
+Architecture: all
+Multi-Arch: foreign
+Depends:
+ ${python3:Depends},
+ ${misc:Depends},
+ python3-click,
+ python3-omegaconf,
+ python3-rich,
+ python3-yaml,
+ python3-graphviz,
+ python3-apt,
+ git,
+ dpkg-dev,
+ devscripts,
+ reprepro,
+ wget,
+Description: SiMa.ai Build Package - standalone Debian package builder
+ sbp builds Debian packages from SiMa.ai package manifests and publishes them
+ to a reprepro repository. It is the separated, self-contained successor of the
+ rucksack "package" command (provides the "sbp package" command).

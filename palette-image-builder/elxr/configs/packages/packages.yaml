@@ -1,0 +1,23 @@
+---
+name: elxr-packages
+description: "SiMa.ai's Modalix kernel, its out-of-tree kernel modules, U-Boot and ATF."
+architecture: arm64
+version: ${include:simaai-palette/version}
+schemaVersion: 1
+params:
+  version: ${version}
+
+stages:
+  install:
+  - name: "SiMa.ai custom package builder"
+    module: simaai.pacman
+    options:
+      codename: ${include:simaai-palette/codename}
+      # One package list (its path is relative to this manifest): the frequent
+      # group, which sbp package builds by default. There is no rare or
+      # opensource group, which a run that selects frequent without them would
+      # import from DAILY_MIRROR instead of building: sbp package builds the
+      # packages it selects, with or without -g all, and imports nothing
+      # (--fetch-deps aside).
+      groups:
+        frequent: packages-frequent.yaml

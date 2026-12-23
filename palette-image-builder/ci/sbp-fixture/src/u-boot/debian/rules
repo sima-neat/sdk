@@ -1,0 +1,19 @@
+#!/usr/bin/make -f
+
+# The U-Boot stand-in: a u-boot.bin naming its commit and carrying the public half of
+# FIT_SIGN_KEYDIR/FIT_SIGN_KEYNAME.crt, where U-Boot carries it in its control DTBs.
+%:
+	dh $@
+
+override_dh_auto_build:
+	test -n "$(FIT_SIGN_KEYDIR)" && test -n "$(FIT_SIGN_KEYNAME)"
+	git rev-parse HEAD > u-boot.bin
+	openssl x509 -in $(FIT_SIGN_KEYDIR)/$(FIT_SIGN_KEYNAME).crt -noout -pubkey >> u-boot.bin
+
+override_dh_auto_install:
+	install -D -m 0644 u-boot.bin debian/u-boot-modalix/boot/u-boot.bin
+
+override_dh_auto_clean:
+	rm -f u-boot.bin
+
+override_dh_strip override_dh_dwz override_dh_shlibdeps:
