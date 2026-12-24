@@ -39,6 +39,15 @@ if [[ ! -f "${patterns_file}" ]]; then
   exit 1
 fi
 
+host_id=""
+host_codename=""
+if [[ -r /etc/os-release ]]; then
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  host_id="${ID:-}"
+  host_codename="${VERSION_CODENAME:-}"
+fi
+
 if [[ "${sdk_apt_channel}" == daily || "${base_sdk_version}" == 3.* ]]; then
   platform_source_options="arch=arm64 trusted=yes"
   if [[ "${sdk_apt_channel}" == release ]]; then
@@ -50,7 +59,16 @@ if [[ "${sdk_apt_channel}" == daily || "${base_sdk_version}" == 3.* ]]; then
   cat > /etc/apt/sources.list.d/elxr.list <<EOF
 deb [${platform_source_options}] ${sdk_platform_repository} agate non-free
 EOF
-  debian_source_options="arch=arm64 signed-by=/usr/share/keyrings/debian-archive-keyring.gpg"
+  debian_architectures=arm64
+  if [[ "${host_id}" == debian && "${sdk_apt_channel}" != release ]]; then
+    # The host and the target both read the live archive here. APT rejects two
+    # sources for one archive that name different keyring paths and warns about
+    # the rest, so one source replaces the base image's and serves both.
+    host_architecture="$(dpkg --print-architecture)"
+    [[ "${host_architecture}" == arm64 ]] || debian_architectures="${host_architecture},arm64"
+    rm -f /etc/apt/sources.list.d/debian.sources
+  fi
+  debian_source_options="arch=${debian_architectures} signed-by=/usr/share/keyrings/debian-archive-keyring.gpg"
   debian_archive="http://deb.debian.org/debian"
   debian_security_archive="http://deb.debian.org/debian-security"
   if [[ "${sdk_apt_channel}" == release ]]; then
@@ -114,13 +132,20 @@ Pin: origin "${sdk_apt_origin}"
 Pin-Priority: 100
 
 Package: *
-Pin: origin "deb.debian.org"
-Pin-Priority: 100
-
-Package: *
 Pin: origin "snapshot.debian.org"
 Pin-Priority: 100
 EOF
+  if [[ "${host_id}" != debian ]]; then
+    # On a Debian host the live archive also supplies the host's own packages.
+    # It must keep APT's default priority there, or target packages with higher
+    # versions, such as SiMa's linux-libc-dev, replace host packages on arm64.
+    cat >> /etc/apt/preferences.d/stable.pref <<'EOF'
+
+Package: *
+Pin: origin "deb.debian.org"
+Pin-Priority: 100
+EOF
+  fi
   # Agate components have independent versions. Only Palette equals the
   # selected platform version; the downloader resolves component versions.
   cat > /etc/apt/preferences.d/simaai-sdk-version.pref <<EOF
@@ -135,18 +160,16 @@ EOF
   exit 0
 fi
 
+if [[ "${host_id}" == debian && "${host_codename}" != bookworm ]]; then
+  echo "Platform ${base_sdk_version} targets Debian 12 and cannot use a Debian ${host_codename} base image; set SDK_BASE_IMAGE=ubuntu:24.04" >&2
+  exit 1
+fi
+
 wget -qO - https://mirror.elxr.dev/elxr/public.gpg | gpg --dearmor -o /etc/apt/trusted.gpg.d/elxr.gpg
 wget --no-check-certificate -O - https://repo.sima.ai/elxr/deb/simaai.gpg | gpg --dearmor > /etc/apt/trusted.gpg.d/simaai.gpg
 
 chmod 644 /etc/apt/trusted.gpg.d/elxr.gpg \
           /etc/apt/trusted.gpg.d/simaai.gpg
-
-host_id=""
-if [[ -r /etc/os-release ]]; then
-  # shellcheck disable=SC1091
-  . /etc/os-release
-  host_id="${ID:-}"
-fi
 
 cat > /etc/apt/sources.list.d/elxr.list <<EOF
 deb [signed-by=/etc/apt/trusted.gpg.d/elxr.gpg] https://mirror.elxr.dev/elxr aria main

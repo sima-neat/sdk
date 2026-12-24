@@ -55,6 +55,31 @@ class DailySelectionTest(unittest.TestCase):
         self.assertIsNone(module.daily_candidate([daily, prerelease, legacy, bookworm], '3.0.0'))
         self.assertIsNone(module.daily_candidate([release], '3.0.0', '9.0'))
 
+    def test_snapshot_target_ignores_newer_debian_host_packages(self):
+        live = candidate('2.42', 'deb.debian.org', 'trixie')
+        pinned = candidate('2.41', 'snapshot.debian.org', 'trixie')
+        snapshot_only = frozenset({'snapshot.debian.org'})
+        self.assertIs(module.daily_candidate([live, pinned], '3.0.0', debian_sites=snapshot_only), pinned)
+        self.assertIsNone(module.daily_candidate([live], '3.0.0', debian_sites=snapshot_only))
+
+    def test_target_debian_sites_follow_configured_sources(self):
+        import apt_pkg
+
+        saved = {key: apt_pkg.config.find(key) for key in ("Dir::Etc::sourcelist", "Dir::Etc::sourceparts")}
+        self.addCleanup(lambda: [apt_pkg.config.set(k, v) for k, v in saved.items()])
+        apt_pkg.init_system()
+        live = "deb [arch=arm64] http://deb.debian.org/debian trixie main\n"
+        snapshot = "deb [arch=arm64] https://snapshot.debian.org/archive/debian/20261117T143434Z trixie main\n"
+        with tempfile.TemporaryDirectory() as directory:
+            sources = Path(directory) / "sources.list"
+            apt_pkg.config.set("Dir::Etc::sourcelist", str(sources))
+            apt_pkg.config.set("Dir::Etc::sourceparts", "/dev/null")
+            sources.write_text(live + snapshot)
+            self.assertEqual(module.target_debian_sites(), {"snapshot.debian.org"})
+            # Daily images and `sysroot update` read the live archive.
+            sources.write_text(live)
+            self.assertIn("deb.debian.org", module.target_debian_sites())
+
     def test_stable_platform3_accepts_official_tvm_git_version(self):
         version = '1.4.1~git202605280444.c66e7682-0'
         release = candidate(version, 'repo.sima.ai', 'agate')

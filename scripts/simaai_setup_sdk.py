@@ -75,6 +75,10 @@ TARGET_PACKAGE_SITES = {
     "deb.debian.org",
     "security.debian.org",
 }
+DEBIAN_SNAPSHOT_SITE = "snapshot.debian.org"
+DEBIAN_SITES = frozenset(
+    {"deb.debian.org", "security.debian.org", DEBIAN_SNAPSHOT_SITE}
+)
 HOST_DISTRIBUTION_ORIGINS = {"Ubuntu"}
 HOST_DISTRIBUTION_SITES = {
     "archive.ubuntu.com",
@@ -516,7 +520,24 @@ def write_sysroot_package_inventory(download_dir, sysroot):
     print(f"Recorded {len(entries)} package inventory entries.", flush=True)
 
 
-def daily_candidate(candidates, platform_version, requested_version="", relation="="):
+def target_debian_sites():
+    """Return the Debian archives that may supply target packages.
+
+    A release image pins its target to a Debian snapshot. When the SDK host is
+    Debian too, the live archive is also configured, but only for host packages.
+    """
+    import apt_pkg
+
+    sources = apt_pkg.SourceList()
+    sources.read_main_list()
+    if any(urlparse(source.uri).hostname == DEBIAN_SNAPSHOT_SITE
+           for source in sources.list):
+        return frozenset({DEBIAN_SNAPSHOT_SITE})
+    return DEBIAN_SITES
+
+
+def daily_candidate(candidates, platform_version, requested_version="", relation="=",
+                    debian_sites=DEBIAN_SITES):
     """Select a target package without imposing Palette's version on components.
 
     APT orders versions newest first. Prefer daily packages no newer than the
@@ -548,7 +569,7 @@ def daily_candidate(candidates, platform_version, requested_version="", relation
                 revision = re.search(r"-([0-9]+)$", candidate.version)
             if revision and int(revision[1]) <= build:
                 daily.append(candidate)
-        elif any(origin.site in {"deb.debian.org", "security.debian.org", "snapshot.debian.org"}
+        elif any(origin.site in debian_sites
                  and origin.codename in {"trixie", "trixie-updates", "trixie-security"}
                  for origin in origins):
             debian.append(candidate)
@@ -625,7 +646,8 @@ def main(pkg_name, version, libc_ver, dldir, installdir):
             candidates = daily_package_versions(cache, pkgname)
             if targets is not None:
                 candidates = [v for v in candidates if v in targets]
-            selected = daily_candidate(candidates, version, requested_version, relation)
+            selected = daily_candidate(candidates, version, requested_version, relation,
+                                       debian_sites)
             if selected is not None:
                 return selected
             # Debian 13 t64 packages provide legacy dependency names used by
@@ -635,7 +657,7 @@ def main(pkg_name, version, libc_ver, dldir, installdir):
                     [v for v in provider.versions
                      if v.architecture in ("arm64", "all")
                      and (v in targets if targets is not None else base in v.provides)],
-                    version
+                    version, debian_sites=debian_sites
                 )
                 if selected is not None:
                     return selected
@@ -997,6 +1019,7 @@ def main(pkg_name, version, libc_ver, dldir, installdir):
         apt_pkg.config.set("APT::Architecture", "arm64")
     cache = apt.Cache()
     update_apt_cache(cache)
+    debian_sites = target_debian_sites() if daily_channel else DEBIAN_SITES
     cache.open(None)
 
     c_palette = get_candidate(pkg_name, version)

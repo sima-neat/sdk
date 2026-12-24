@@ -74,7 +74,11 @@ SIMA_CLI_REF=main:latest BUILDX_OUTPUT=load \
 assert_arg SIMA_CLI_REF=main
 assert_arg SIMA_CLI_VERSION=abcdef123456
 assert_arg SDK_CROSS_TOOLCHAIN_IMAGE=debian:trixie
+assert_arg SDK_BASE_IMAGE=debian:trixie
 assert_arg example/sdk:branch-cli
+
+BASE_SDK_VERSION=2.1.2 BUILDX_OUTPUT=load run_build "${ROOT_DIR}/build.sh" example/sdk platform-2
+assert_arg SDK_BASE_IMAGE=ubuntu:24.04
 
 BUILDX_OUTPUT=load run_build "${ROOT_DIR}/build.sh" example/sdk local
 assert_arg --load

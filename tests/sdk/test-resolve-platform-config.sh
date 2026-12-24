@@ -195,7 +195,9 @@ SH
 chmod +x "${tmpdir}/bin/wget" "${tmpdir}/bin/gpg" "${tmpdir}/bin/curl"
 sed -e "s|/etc/apt|${apt_root}|g" \
     -e "s|/usr/local/share/sima-sdk/debian-snapshot|${tmpdir}/debian-snapshot|g" \
+    -e "s|/etc/os-release|${tmpdir}/os-release|g" \
     "${apt_config_script}" > "${tmpdir}/configure-apt-repos.sh"
+printf 'ID=ubuntu\nVERSION_CODENAME=noble\n' > "${tmpdir}/os-release"
 debian_options='arch=arm64 signed-by=/usr/share/keyrings/debian-archive-keyring.gpg check-valid-until=no'
 for channel in release pre-release daily release; do
   PATH="${tmpdir}/bin:${PATH}" SDK_APT_CHANNEL="${channel}" bash "${tmpdir}/configure-apt-repos.sh" 3.0.0 "${patterns_file}"
@@ -221,7 +223,45 @@ EOF
   if grep -Rq bookworm "${apt_root}"; then
     fail "${channel} 3.0 configured a Bookworm source"
   fi
+  grep -Fq 'origin "deb.debian.org"' "${apt_root}/preferences.d/stable.pref" || \
+    fail "${channel} 3.0 lets target packages replace packages of an Ubuntu host"
 done
+
+# A Debian host installs its own packages from the live archive.
+printf 'ID=debian\nVERSION_CODENAME=trixie\n' > "${tmpdir}/os-release"
+cat > "${tmpdir}/bin/dpkg" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "${TEST_HOST_ARCH}"
+SH
+chmod +x "${tmpdir}/bin/dpkg"
+for host_arch in amd64 arm64; do
+  for channel in release pre-release daily; do
+    touch "${apt_root}/sources.list.d/debian.sources"
+    PATH="${tmpdir}/bin:${PATH}" TEST_HOST_ARCH="${host_arch}" SDK_APT_CHANNEL="${channel}" \
+      bash "${tmpdir}/configure-apt-repos.sh" 3.0.0 "${patterns_file}"
+    if grep -Fq 'origin "deb.debian.org"' "${apt_root}/preferences.d/stable.pref"; then
+      fail "${channel} 3.0 lowers the priority of Debian host packages"
+    fi
+    if [[ "${channel}" == release ]]; then
+      [[ -e "${apt_root}/sources.list.d/debian.sources" ]] || fail "release 3.0 removed the Debian host source"
+      grep -Fq "deb [${debian_options}] https://snapshot.debian.org/" "${apt_root}/sources.list.d/debian-target.list" || \
+        fail "release 3.0 on a Debian host does not read the target from the snapshot"
+      continue
+    fi
+    # APT rejects or warns about a second source for the same live archive.
+    [[ ! -e "${apt_root}/sources.list.d/debian.sources" ]] || fail "${channel} 3.0 configures the live Debian archive twice"
+    expected_arch="amd64,arm64"
+    [[ "${host_arch}" == amd64 ]] || expected_arch=arm64
+    [[ "$(grep -Fc "deb [arch=${expected_arch} signed-by=" "${apt_root}/sources.list.d/debian-target.list")" == 3 ]] || \
+      fail "${channel} 3.0 does not serve the ${host_arch} Debian host and the target"
+  done
+done
+if PATH="${tmpdir}/bin:${PATH}" SDK_APT_CHANNEL=release \
+  bash "${tmpdir}/configure-apt-repos.sh" 2.1.2 "${patterns_file}" 2> "${tmpdir}/debian-2x"; then
+  fail "platform 2.x accepted a Debian 13 host"
+fi
+grep -Fq 'SDK_BASE_IMAGE=ubuntu:24.04' "${tmpdir}/debian-2x" || fail "platform 2.x does not name a supported base image"
+rm "${tmpdir}/bin/dpkg"
 
 for apt_script in \
   "${apt_config_script}" \
