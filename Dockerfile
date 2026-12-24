@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Generated Dockerfile for modalix.
-ARG SDK_BASE_IMAGE=ubuntu:24.04
+ARG SDK_BASE_IMAGE=debian:trixie
 ARG SDK_CROSS_TOOLCHAIN_IMAGE=debian:trixie
 FROM ${SDK_CROSS_TOOLCHAIN_IMAGE} AS cross-toolchain
 
@@ -11,7 +11,7 @@ RUN chmod 755 /usr/local/bin/install-cross-toolchain.sh && \
     install-cross-toolchain.sh
 
 # Build GCC independently of the SDK platform and its rolling package versions.
-# Ubuntu's AArch64 libc provides a stable bootstrap sysroot; the final image
+# The base image's AArch64 libc provides a stable bootstrap sysroot; the final image
 # verifies the resulting compiler against the actual Modalix SDK sysroot.
 FROM ${SDK_BASE_IMAGE} AS gcc16-toolchain
 ENV DEBIAN_FRONTEND=noninteractive
@@ -64,9 +64,14 @@ ENV PATH="${CODE_SERVER_DIR}/bin:${NEAT_INSIGHT_VENV_DIR}/bin:${CARGO_HOME}/bin:
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
-      sed -i "/^Types: deb/a Architectures: $(dpkg --print-architecture)" /etc/apt/sources.list.d/ubuntu.sources; \
-    fi
+# The base distribution serves only the host. Target packages come from the
+# sources that configure-apt-repos.sh adds.
+RUN for distribution in debian ubuntu; do \
+      sources="/etc/apt/sources.list.d/${distribution}.sources"; \
+      if [ -f "${sources}" ]; then \
+        sed -i "/^Types: deb/a Architectures: $(dpkg --print-architecture)" "${sources}"; \
+      fi; \
+    done
 
 RUN dpkg --add-architecture arm64 && \
     dpkg --add-architecture arc && \

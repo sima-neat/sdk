@@ -126,7 +126,10 @@ the Docker build, so a new branch artifact invalidates the cached installation l
 ## Platform 3.0 package selection
 
 `build.sh` and Dockerfile-only builds default to platform `3.0.1`, the official
-`release` APT channel, and the `debian:trixie` GCC 14 toolchain. The official
+`release` APT channel, a `debian:trixie` base image, and the `debian:trixie`
+GCC 14 toolchain. Set `SDK_BASE_IMAGE=ubuntu:24.04` to build on Ubuntu instead.
+Platform 2.x targets Debian 12 and is built on Ubuntu only; `build.sh` selects
+that base image for it. The official
 SiMa repository uses the `agate` suite and verifies packages with the SiMa key:
 
 ```text
@@ -155,6 +158,11 @@ reuses the record. The exact versions listed in
 `var/lib/sima-sdk/sysroot-packages.tsv` therefore stay available to `apt-get`
 for as long as the image is used. The `daily` and `pre-release` channels keep
 following the live archive.
+
+The base image's own packages always come from the live archive, at APT's
+default priority. SiMa and snapshot packages have priority 100, so they never
+replace a host package, and the sysroot resolver ignores the live archive while
+a snapshot is configured.
 
 CI uses the official release by default on develop, other branches, and tags.
 The manifest's `sdk-version` defines the SDK identity for branch images, including
@@ -222,7 +230,7 @@ the extracted sysroot during image construction. This is not a complete archive
 snapshot of Debian: general Debian dependencies follow current Trixie updates.
 
 These images use `platform-cross`: no matching Core artifact or Core/Apps source
-checkout is required or bundled. Daily builds keep the Ubuntu host and source
+checkout is required or bundled. Daily builds use a Debian 13 host and source
 GCC 14 from Debian 13, matching the compiler generation in the upstream eLxr
 SDK. Trixie is the default toolchain source throughout this branch.
 Test Core builds against the new sysroot before promoting these experimental images.
