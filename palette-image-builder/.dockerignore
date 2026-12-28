@@ -13,3 +13,4 @@ pib/*.egg-info/
 !deps/
 !runtime/
 !sbp/
+!elxr/

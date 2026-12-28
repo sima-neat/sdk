@@ -1,0 +1,15 @@
+---
+# CI's stand-in (ci/check-sbp-build.py): the real ATF recipe's shape around
+# ci/sbp-fixture/src/atf, served through PIB_GIT_MIRRORS under ATF's own url.
+name: "ATF stand-in for ${platform}"
+module: simaai.makedeb
+version: ${include:simaai-palette/version}
+options:
+  name: atf-${platform}
+  codename: ${include:simaai-palette/codename}
+  url: https://github.com/SiMa-ai/soc-simaai-atf.git
+  branch: master
+  env_extra:
+  - ROT_KEY=${oc.env:ROT_KEY}
+  debfiles:
+  - atf-${platform}

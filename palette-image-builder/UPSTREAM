@@ -1,28 +1,32 @@
 Palette Image Builder sources and dependency provenance
 
-PIB CLI source and fetched SiMa Modalix board inputs:
-  https://github.com/SiMa-ai/swsoc-simaai-elxr-doc
-  Commit: 2be7d8300a21a18bfa0e7c06ebdfb3cf0df7b422
+SiMa Modalix board inputs (elxr/):
   Platform release 3.0.0, suite agate.
-  The CLI source was imported at 3b3ee82d4a88fe6ad67834de83fe3db6ea9539e4; 2be7d83 changes
-  none of it and adds sbp (pkgbuild/) and its package configs (configs/packages/).
+  elxr/ holds the image configs (configs/images/), sbp (pkgbuild/) and its package
+  configs (configs/packages/), files/ and scripts/; it is their source.
 
 Container base:
   elxrlinux/elxr:bianca-26.04.02, selected by multi-platform index
   sha256:922b153fccfe20337d71586dc9a6823cbe4cf0769ecec431279c662029814058
 
-Build dependencies (downloaded during container build; binaries are not committed):
-  deps/debsbom-requirements.txt locks PyPI versions and allowed wheel hashes.
-  deps/artifacts.json locks the SiMa Pasha 3.0.0 wheel and elxr-config archive
-  to files in the source commit above, with SHA256 verification.
+Build dependencies:
+  deps/debsbom-requirements.txt locks PyPI versions and allowed wheel hashes
+  (downloaded during the container build).
+  deps/artifacts.json locks the SiMa Pasha 3.0.0 wheel and the elxr-config archive: the
+  container build downloads them from commit-pinned URLs and checks their sha256.
+  aictool (Synopsys) is not distributed: it is under NDA. pib build takes the customer's copy
+  (PIB_AICTOOL) and accepts only the unmodified aictool at build/software/scripts/aictool/aictool
+  of SiMa.ai's dvboot, checked by pib/pib/cli.py AICTOOL_SHA256. Its three cfgs, also the
+  customer's (PIB_AIC_HW_CFG, PIB_AIC_SW_CFG, PIB_AIC_APP_CFG), are dvboot's
+  dss_semc_aic_{hw,sw,sw_app_0}.cfg with their PKf/IK lines dropped, checked by cli.py AIC_CFGS.
+  Its licence, also the customer's (PIB_AIC_LICENSE), is dvboot's soc/modalix/aictool/dss_semc_aic.lic,
+  checked by cli.py AIC_LICENSE_SHA256.
   The elxr-config archive is upstream's unmodified 1.1.0+elxr14 archive,
   GitLab commit 75cce348412fb4e75e917ba424fcd1e057c8cdc7 of
   https://gitlab.com/elxr/tools/elxr-config.
-  Board configs, public APT key, files/ and scripts/ are sparse-fetched at the
-  same full upstream commit. They are not copied into the SDK Git tree.
-  The image also sparse-fetches sbp (pkgbuild/) and its package configs
-  (configs/packages/) at that commit for pib package, when the commit carries
-  them (2be7d83 does); the board configs leave configs/packages/ out.
+  The image build copies the board configs (without configs/packages/), files/ and
+  scripts/ to /usr/share/pib/, and sbp with its package configs to
+  /usr/share/pib/sbp-src for pib package.
   The public APT key also has an independently checked fingerprint.
   Rucksack and external system tools come from signed APT repositories.
 

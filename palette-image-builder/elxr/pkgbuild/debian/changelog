@@ -1,0 +1,6 @@
+sbp (1.0.0) unstable; urgency=medium
+
+  * Initial release. Separated the rucksack "package" command into a
+    standalone, self-contained tool: "sbp package".
+
+ -- SiMa.ai Technologies, Inc. <support@sima.ai>  Tue, 02 Jun 2026 00:00:00 +0000

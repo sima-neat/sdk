@@ -1,0 +1,5 @@
+u-boot-modalix (0.1) unstable; urgency=medium
+
+  * u-boot stand-in for CI's real-sbp build of pib package.
+
+ -- pib package CI <pib-package@localhost>  Thu, 03 Dec 2026 00:00:00 +0000

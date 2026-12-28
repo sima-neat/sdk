@@ -106,10 +106,12 @@ jobs:
           PIB_PACKAGE_CHECK_VOLUME: pib-package-ci-check-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
         run: |
           set -euo pipefail
-          # the container is named after the volume (host/pib): stop it first, or the volume stays
-          trap 'docker rm -f "$PIB_PACKAGE_CHECK_VOLUME" > /dev/null 2>&1 || true
-                docker volume rm -f "$PIB_PACKAGE_CHECK_VOLUME" > /dev/null 2>&1 || true' EXIT
-          # pib package, through the launcher, builds stand-ins for the kernel and smifb
+          # the container is named after the volume (host/pib): stop it first, or the volume stays;
+          # ATF runs use <volume>-atf
+          trap 'for v in "$PIB_PACKAGE_CHECK_VOLUME" "$PIB_PACKAGE_CHECK_VOLUME-atf"; do
+                  docker rm -f "$v" > /dev/null 2>&1 || true; docker volume rm -f "$v" > /dev/null 2>&1 || true
+                done' EXIT
+          # pib package, through the launcher, builds stand-ins for the kernel, smifb, U-Boot and ATF
           # (ci/sbp-fixture: recipes shaped like the real ones, sources that build in seconds)
           # with the image's own sbp, and the check reads what reaches custom-debs/.
           python3 "$GITHUB_WORKSPACE/palette-image-builder/ci/check-sbp-build.py" \

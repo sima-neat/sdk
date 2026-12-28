@@ -35,7 +35,7 @@ dtc -@ -I dts -O dtb -o imx415.dtbo imx415.dtso
 
 カーネル、U-Boot、ATF、tRoot は互換性を維持する必要があります。現在の PIB では、カスタムカーネルはリリースのパッケージ名を維持し、唯一のインストール済みカーネルである必要があります。名前は `configs/images/image-params.yaml` で確認します。
 
-PIB は tRoot、ATF、U-Boot のローカル置換パッケージを拒否します。イメージの U-Boot は `fip.bin` 内のコピーと一致する必要があります。`u-boot.bin` をビルドしても、ブートファームウェアの上書きが許可されたり、サポートされる手順になったりするわけではありません。変更はプラットフォーム供給元の復旧・署名プロセスに従って調整してください。
+PIB は tRoot のローカルパッケージを拒否します。ただし securepalette の `troot-<target>-pib` は例外で、PIB が自社の鍵に載せ替えます。ATF と U-Boot は、自社の鍵でビルドしたパッケージを、ビルド済みのものでも `pib package` でビルドしたものでも受け付けます。[PIB リファレンス](palette-image-builder-reference.md#your-own-boot-firmware)を参照してください。`u-boot.bin` をビルドしても、ブートファームウェアの上書きが許可されたり、サポートされる手順になったりするわけではありません。変更はプラットフォーム供給元の復旧・署名プロセスに従って調整してください。
 
 ## PIB でシステム変更をパッケージ化する
 

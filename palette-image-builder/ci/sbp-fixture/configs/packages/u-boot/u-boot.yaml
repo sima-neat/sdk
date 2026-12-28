@@ -1,0 +1,17 @@
+---
+# CI's stand-in (ci/check-sbp-build.py): the real U-Boot recipe's shape around
+# ci/sbp-fixture/src/u-boot, served through PIB_GIT_MIRRORS under U-Boot's own url.
+name: "U-Boot stand-in for ${platform}"
+module: simaai.makedeb
+version: ${include:simaai-palette/version}
+options:
+  name: u-boot-${platform}
+  codename: ${include:simaai-palette/codename}
+  url: https://github.com/SiMa-ai/sima-ai-uboot.git
+  branch: master
+  env_extra:
+  - FIT_SIGN_KEYDIR=${oc.env:FIT_SIGN_KEYDIR}
+  - FIT_SIGN_KEYNAME=${oc.env:FIT_SIGN_KEYNAME}
+  - FIT_SIGN_ALGO=sha256,rsa2048
+  debfiles:
+  - u-boot-${platform}

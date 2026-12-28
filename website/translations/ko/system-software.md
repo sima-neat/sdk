@@ -35,7 +35,7 @@ dtc -@ -I dts -O dtb -o imx415.dtbo imx415.dtso
 
 이미지의 커널, U-Boot, ATF, tRoot 구성 요소는 서로 호환되어야 합니다. 현재 PIB 흐름에서 사용자 지정 커널은 릴리스 커널 패키지 이름을 유지하고 설치된 유일한 커널이어야 합니다. 이름은 `configs/images/image-params.yaml`에서 확인하세요.
 
-PIB는 tRoot, ATF, U-Boot의 로컬 교체 패키지를 거부합니다. 이미지의 U-Boot는 `fip.bin`에 포함된 복사본과 일치해야 합니다. `u-boot.bin` 빌드는 부팅 펌웨어를 덮어쓸 권한이나 지원되는 절차를 의미하지 않습니다. 부팅 체인 변경은 플랫폼 공급업체의 복구 및 서명 절차에 따라 조율하세요.
+PIB는 로컬 tRoot 패키지를 거부합니다. 단, securepalette의 `troot-<target>-pib`는 예외이며 PIB가 자체 키로 바꿉니다. ATF와 U-Boot는 사용자 키로 빌드한 패키지를 미리 빌드한 것이든 `pib package`로 빌드한 것이든 받아들입니다. [PIB 참조](palette-image-builder-reference.md#your-own-boot-firmware)를 참고하세요. `u-boot.bin` 빌드는 부팅 펌웨어를 덮어쓸 권한이나 지원되는 절차를 의미하지 않습니다. 부팅 체인 변경은 플랫폼 공급업체의 복구 및 서명 절차에 따라 조율하세요.
 
 ## PIB로 시스템 변경 패키징
 

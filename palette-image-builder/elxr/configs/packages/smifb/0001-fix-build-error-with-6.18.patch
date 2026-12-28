@@ -1,0 +1,22 @@
+From 764b58f007de1668ee6a131af453074f0bde6f79 Mon Sep 17 00:00:00 2001
+From: Nikunj Kela <nikunj.kela@sima.ai>
+Date: Sat, 10 Jan 2026 02:33:23 +0000
+Subject: [PATCH] fix build error with 6.18
+
+---
+ smi_mode.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/smi_mode.c b/smi_mode.c
+index da26b25..f411d31 100644
+--- a/smi_mode.c
++++ b/smi_mode.c
+@@ -1332,7 +1332,7 @@ static int smi_connector_get_modes(struct drm_connector *connector)
+ }
+ 
+ static enum drm_mode_status smi_connector_mode_valid(struct drm_connector *connector,
+-													 struct drm_display_mode *mode)
++						     const struct drm_display_mode *mode)
+ {
+ 	struct smi_device *sdev = connector->dev->dev_private;
+ 	

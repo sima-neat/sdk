@@ -1,0 +1,22 @@
+Source: smifb-modalix
+Section: kernel
+Priority: optional
+Maintainer: SiMa.ai Technologies, Inc. <build@sima.ai>
+Build-Depends:
+ debhelper-compat (= 13),
+Standards-Version: 4.6.2
+Homepage: https://github.com/teddywlq/smifb4.0
+Rules-Requires-Root: no
+
+Package: smifb-modalix
+Architecture: arm64
+Depends:
+ ${misc:Depends},
+ kmod,
+Description: SiliconMotion SM750/SM768 Graphics PCI-E DRM Driver
+ Out-of-tree DRM display driver for SiliconMotion SM750, SM768 and SM770
+ PCI-E graphics devices.
+ .
+ Built against one specific SiMa.ai kernel and installed as an extra
+ module for that release, so the binary package name carries the board
+ flavor. A second flavor needs its own binary stanza here.

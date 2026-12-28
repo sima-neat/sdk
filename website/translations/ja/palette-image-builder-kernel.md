@@ -4,7 +4,7 @@
 
 先に[カスタムイメージの作成フロー](palette-image-builder.md)に従い、プロジェクト作成、イメージ設定、署名設定、ボードログイン設定まで進めてください。**イメージをビルドする前に**ここへ戻り、ホスト上のプロジェクトディレクトリで以下のコマンドを実行します。
 
-この手順は `minimal` と `palette` に対応します。カスタム U-Boot、ATF (Arm Trusted Firmware)、tRoot、`securepalette` のビルドは対象外です。
+この手順は `minimal` と `palette` に対応し、オプションで独自の U-Boot と ATF (Arm Trusted Firmware) も使えます。[オプション：U-Boot と ATF](#optional-u-boot-and-atf)を参照してください。自社の鍵で作る `securepalette` イメージには、両方に加えて自社の鍵に載せ替えた tRoot が必要です。[独自のブートファームウェア](palette-image-builder-reference.md#your-own-boot-firmware)を参照してください。
 
 ## 1. カーネルソースを選択してコミットする
 
@@ -62,6 +62,17 @@ pib package -p linux
 `palette` プロジェクトでは、新しいカーネルヘッダーを使い、smifb と lttng のモジュールパッケージも再ビルドします。
 
 最後のメッセージを確認してください。FIT の欠落や SiMa UAPI の違いは調査すべき互換性の問題です。有効な FIT 署名だけで、ボードの信頼設定やセキュアブート強制が確立されるわけではありません。
+
+## オプション：U-Boot と ATF
+
+どのフレーバーも同じカーネル、U-Boot、ATF で起動し、異なるのは tRoot だけです。自社の鍵でビルドした U-Boot と ATF を出荷するには、ROT 鍵を一度作成し、カーネルとは別の実行で ATF をビルドします。
+
+```bash
+pib keys rot
+pib package -p atf
+```
+
+`-p atf` は先にカーネルの FIT 鍵で U-Boot をビルドし、次に ATF をビルドします。ATF の `fip.bin` にはその U-Boot が格納され、`keys/rot-key.pem` で署名されます。`custom-debs/` に `u-boot-modalix` と `atf-modalix` が追加されます。2 つはそろえて使用してください。`pib build` は、一緒にビルドした ATF のないカスタム U-Boot を拒否します。ボードにこれらの鍵を強制させるのは `securepalette` だけです。[U-Boot と ATF のビルド](palette-image-builder-reference.md#building-u-boot-and-atf)を参照してください。
 
 ## 3. カーネルをイメージに組み込む
 
