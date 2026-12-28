@@ -35,7 +35,7 @@ dtc -@ -I dts -O dtb -o imx415.dtbo imx415.dtso
 
 映像中的核心、U-Boot、ATF 與 tRoot 必須相容。目前 PIB 流程要求自訂核心保留版本原有的核心套件名稱，且必須是唯一安裝的核心。名稱可在 `configs/images/image-params.yaml` 找到。
 
-PIB 會拒絕本機替換 tRoot、ATF 與 U-Boot 的套件。映像中的 U-Boot 必須與 `fip.bin` 內的副本一致。建置 `u-boot.bin` 並不代表取得覆寫開機韌體的授權，也不等於受支援的寫入程序。開機鏈變更須與平台供應商及其復原／簽署流程協調。
+PIB 會拒絕本機的 tRoot 套件，但 securepalette 的 `troot-<target>-pib` 除外，PIB 會將它換成您的金鑰。以您自己的金鑰建置的 ATF 與 U-Boot 套件，無論是預先建置或以 `pib package` 建置，PIB 都會接受；請參閱 [PIB 參考](palette-image-builder-reference.md#your-own-boot-firmware)。建置 `u-boot.bin` 並不代表取得覆寫開機韌體的授權，也不等於受支援的寫入程序。開機鏈變更須與平台供應商及其復原／簽署流程協調。
 
 ## 使用 PIB 封裝系統變更
 
