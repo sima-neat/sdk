@@ -21,6 +21,7 @@ For a container, copy the helper and PNG into it and supply an explicit source:
 
 ```bash
 docker cp tools/brand_code_server.py CONTAINER:/tmp/brand_code_server.py
+docker cp tools/browser-trust CONTAINER:/tmp/browser-trust
 docker cp vscode-extension/media/neat-logo.png CONTAINER:/tmp/neat-favicon.png
 docker cp vscode-extension/media/fonts CONTAINER:/tmp/fonts
 docker cp vscode-extension/media/sima-logo.png CONTAINER:/tmp/sima-logo.png
